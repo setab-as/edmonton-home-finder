@@ -85,6 +85,16 @@
     <p id="source"></p>
   </footer>
 </aside>
+
+<dialog id="street" aria-labelledby="street-title" closedby="any">
+  <div class="row">
+    <h2 id="street-title"></h2>
+    <form method="dialog"><button type="submit">Close</button></form>
+  </div>
+  <div id="street-view"></div>
+  <p class="note">Google shows its nearest photo, which can be a few years old or partly blurred.
+    <a id="street-link" target="_blank" rel="noopener">Open in Google Maps</a></p>
+</dialog>
 <script type="module" src="app.js"></script>
 </body>
 </html>
