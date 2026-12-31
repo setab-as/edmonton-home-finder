@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Edmonton home finder: The Hamptons</title>
+<title>Edmonton home finder</title>
 <meta name="description" content="Assessed home values in 3D, and which homes are closest to what you care about.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path fill='%2364266f' d='M8 1 1 7v8h14V7z'/></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -26,6 +26,12 @@
   <header>
     <h1 id="area-name">Loading homes</h1>
     <p id="intro"></p>
+    <div class="find">
+      <input id="area-search" role="combobox" aria-label="Find a neighbourhood" aria-controls="area-list" aria-expanded="false"
+        aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Find a neighbourhood">
+      <ul id="area-list" role="listbox" aria-label="Neighbourhoods" hidden></ul>
+    </div>
+    <p id="area-status" role="status"></p>
   </header>
 
   <section class="colours" aria-label="Colour homes by">

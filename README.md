@@ -1,6 +1,6 @@
 # Edmonton home finder
 
-A 3D map of assessed home values in Edmonton that also ranks homes by what you want close by: bus stops, bike routes, parks, playgrounds and schools. It covers one neighbourhood so far, The Hamptons.
+A 3D map of assessed home values in Edmonton that also ranks homes by what you want close by: bus stops, bike routes, parks, playgrounds and schools. It covers three neighbourhoods so far: The Hamptons, Downtown and Windermere. Search for one under the title to switch to it.
 
 Found a listing you like? Add its address and asking price to see how it scores on what matters to you, and how the price compares with the City's assessment. Your list is saved in your browser and never sent anywhere.
 
@@ -29,7 +29,7 @@ python scripts/build_data.py 1090 5570    # any others, by id
 
 This downloads from [City of Edmonton Open Data](https://data.edmonton.ca) and [OpenStreetMap](https://www.openstreetmap.org/copyright), and writes one file per neighbourhood in `site/data/areas/`. It then updates `site/data/city.json`, which lists every neighbourhood built so far. Ids are in the [neighbourhood list](https://data.edmonton.ca/d/65fr-66s6).
 
-The Hamptons, Downtown and Windermere are built so far, but only The Hamptons has been checked closely. The map opens The Hamptons. To open another, change `FIRST_AREA` at the top of `site/app.js`.
+The Hamptons, Downtown and Windermere are built so far, but only The Hamptons has been checked closely. The map opens the neighbourhood you last chose, or The Hamptons on a first visit.
 
 ## Update the live map
 
@@ -54,6 +54,7 @@ node --test "tests/*.test.mjs"
 |---|---|
 | `scripts/build_data.py` | Downloads the data, matches assessments to buildings, measures distances |
 | `scripts/routes.py` | Works out walking and driving distances along streets and paths |
+| `site/areas.js` | Finds a neighbourhood from a typed name. Old names are at the top |
 | `site/score.js` | Match scores and ranking. The distance limits are at the top |
 | `site/shortlist.js` | Finds a home from a typed address or link, and compares prices |
 | `site/basemaps.js` | The Plain and Streets maps |

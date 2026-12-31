@@ -1,4 +1,5 @@
 import { Map, Marker, NavigationControl, Popup } from './vendor/maplibre/maplibre-gl.mjs';
+import { ALSO_KNOWN, searchAreas } from './areas.js';
 import { BASEMAPS, dress, known, paletteFor, styleUrl } from './basemaps.js';
 import { FACTORS, closeness, homesInBudget, matchScore, rank, step } from './score.js';
 import { betterThan, buildIndex, find, gap, needsUnit, parseLink, parsePrice, suggest } from './shortlist.js';
@@ -37,7 +38,8 @@ const THEME_STORE = 'edmonton-home-finder:theme'; // index.html reads this too
 const BASEMAP_STORE = 'edmonton-home-finder:basemap';
 const PHONE = matchMedia('(max-width: 760px)'); // the same width as in style.css
 const COVERED = 400; // pixels at the left of the map under the widgets, on wider screens
-const FIRST_AREA = 4461; // the neighbourhood to open with: The Hamptons
+const AREA_STORE = 'edmonton-home-finder:area';
+const FIRST_AREA = 4461; // The Hamptons: opens on a first visit, and where older saved homes are
 const BUDGET = { min: 100e3, max: 1200e3, step: 50e3 };
 
 /**
@@ -97,7 +99,7 @@ const state = {
   picked: null,
   theme: document.documentElement.dataset.theme, // set in index.html, before the page is drawn
   basemap: 'plain', // a key of BASEMAPS
-  saved: [], // { address, unit, asking, link }
+  saved: [], // { area, address, unit, asking, link }, where `area` is a neighbourhood's id
 };
 
 /**
@@ -124,7 +126,7 @@ const anyWeight = () => Object.values(state.weights).some(Boolean);
  */
 const look = () => THEMES[paletteFor(state.basemap, state.theme)];
 
-let map, area, index, homes = [], places = [], pins = [], popup;
+let map, city, area, index, homes = [], places = [], pins = [], popup;
 const byId = new globalThis.Map();
 const painted = new globalThis.Map();
 
@@ -263,7 +265,8 @@ function drawBest() {
 function loadSaved() {
   try {
     const list = JSON.parse(localStorage.getItem(STORE) ?? '[]');
-    state.saved = Array.isArray(list) ? list.filter((s) => typeof s?.address === 'string') : [];
+    // Homes saved before there was a choice of neighbourhood do not say which one they are in.
+    state.saved = Array.isArray(list) ? list.filter((s) => typeof s?.address === 'string').map((s) => ({ area: FIRST_AREA, ...s })) : [];
   } catch { state.saved = []; }
 }
 
@@ -272,7 +275,7 @@ function loadSaved() {
  *
  * It does not redraw. Call `drawShortlist` and `drawPins` afterwards.
  *
- * @param {{address: string, unit: string, asking: ?number, link: string}[]} list The new list.
+ * @param {{area: number, address: string, unit: string, asking: ?number, link: string}[]} list The new list.
  * @returns {boolean} False if the browser refused to store it, as some private windows do.
  */
 function save(list) {
@@ -286,11 +289,20 @@ function save(list) {
 /**
  * Whether two saved entries are the same home, so that adding it again replaces it.
  *
- * @param {{address: string, unit: string}} a A saved home.
- * @param {{address: string, unit: string}} b Another saved home.
- * @returns {boolean} True when both the address and the unit match.
+ * @param {{area: number, address: string, unit: string}} a A saved home.
+ * @param {{area: number, address: string, unit: string}} b Another saved home.
+ * @returns {boolean} True when the neighbourhood, the address and the unit all match.
  */
-const sameHome = (a, b) => a.address === b.address && a.unit === b.unit;
+const sameHome = (a, b) => a.area === b.area && a.address === b.address && a.unit === b.unit;
+
+/**
+ * Finds a saved home on the map.
+ *
+ * @param {{area: number, address: string}} saved A saved home.
+ * @returns {Object|undefined} Its entry in `index`, or undefined if it is in another neighbourhood or gone.
+ */
+const entryOf = (saved) => (saved.area === area.id ? find(index, saved.address)?.entry : undefined);
+
 /**
  * Writes a saved home's name, such as "321, 1520 Hammond Gate NW".
  *
@@ -326,7 +338,7 @@ function valueLine(saved, entry) {
 function drawShortlist() {
   const scored = anyWeight() ? homes.map((h) => [matchScore(h, state.weights), h.units]) : [];
   const cards = state.saved.map((saved) => {
-    const entry = find(index, saved.address)?.entry;
+    const entry = entryOf(saved);
     return { saved, entry, score: entry ? matchScore(entry.place, state.weights) : null };
   }).sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
 
@@ -334,11 +346,14 @@ function drawShortlist() {
   $('shortlist').replaceChildren(...cards.map(({ saved, entry, score }) => {
     const card = el('li', { className: 'saved' });
     const name = el('button', { type: 'button', textContent: nameOf(saved) });
+    const elsewhere = saved.area !== area.id && city.areas.find((a) => a.id === saved.area);
     if (entry) name.onclick = () => pick(entry.place, true);
+    if (elsewhere) name.onclick = () => showElsewhere(saved);
     const top = el('div', { className: 'row' }, name);
     if (score != null) top.append(el('span', { className: 'score num' }, `${Math.round(score)}`, el('small', { textContent: ' / 100' })));
     card.append(top);
-    if (!entry) card.append(el('p', { className: 'note', textContent: 'This address is no longer on the map.' }));
+    if (elsewhere) card.append(el('p', { className: 'note', textContent: `In ${elsewhere.name}.` }));
+    else if (!entry) card.append(el('p', { className: 'note', textContent: 'This address is no longer on the map.' }));
     else {
       card.append(el('p', { textContent: valueLine(saved, entry) }));
       if (score == null) card.append(el('p', { className: 'note', textContent: 'Say what you want close by to score it.' }));
@@ -359,10 +374,23 @@ function drawShortlist() {
     edit.onclick = () => openForm(saved);
     const remove = el('button', { type: 'button', textContent: 'Remove', ariaLabel: `Remove ${nameOf(saved)}` });
     remove.onclick = () => { save(state.saved.filter((s) => s !== saved)); drawShortlist(); drawPins(); drawPopup(); };
-    actions.append(edit, remove);
+    const go = el('button', { type: 'button', textContent: 'Show', ariaLabel: `Show ${nameOf(saved)}` });
+    go.onclick = () => showElsewhere(saved);
+    actions.append(elsewhere ? go : edit, remove);
     card.append(actions);
     return card;
   }));
+}
+
+/**
+ * Switches to the neighbourhood of a saved home, then selects the home.
+ *
+ * @param {{area: number, address: string}} saved A saved home.
+ */
+async function showElsewhere(saved) {
+  if (!await openArea(saved.area)) return;
+  const place = entryOf(saved)?.place;
+  if (place) pick(place, true);
 }
 
 /**
@@ -374,7 +402,7 @@ function drawPins() {
   if (!map) return;
   for (const pin of pins) pin.remove();
   pins = state.saved.flatMap((saved) => {
-    const place = find(index, saved.address)?.entry.place;
+    const place = entryOf(saved)?.place;
     if (!place) return [];
     const label = saved.asking ? `$${Math.round(saved.asking / 1000).toLocaleString('en-CA')}K` : 'Saved';
     const element = el('button', { type: 'button', className: 'pin num', textContent: label, ariaLabel: `${nameOf(saved)}, ${label}` });
@@ -442,7 +470,7 @@ function submitHome(event) {
   const typed = $('add-address').value.trim();
   if (!typed) return complain('add-address', 'Enter the address of the home.');
   const hit = find(index, typed);
-  if (!hit) return complain('add-address', `That address isn’t on this map. It covers ${area.name} only, so check the number and street.`);
+  if (!hit) return complain('add-address', `That address isn’t in ${area.name}. Check the number and street, or switch to its neighbourhood first.`);
   const { entry } = hit;
   const unit = needsUnit(entry) ? $('add-unit').value.trim().toLowerCase().replace(/^#/, '') || hit.unit : '';
   if (unit && !entry.units.has(unit)) {
@@ -454,7 +482,7 @@ function submitHome(event) {
   const link = parseLink($('add-link').value);
   if (link == null) return complain('add-link', 'Enter a web address that starts with https://, or leave this blank.');
 
-  const home = { address: entry.address, unit, asking, link };
+  const home = { area: area.id, address: entry.address, unit, asking, link };
   const kept = save([...state.saved.filter((s) => s !== editing && !sameHome(s, home)), home]);
   editing = null;
   $('add-submit').textContent = 'Add home';
@@ -516,16 +544,14 @@ function refreshSoon() {
 }
 
 /**
- * Fills in the side panel once at startup: titles, histogram, sliders and their handlers.
+ * Fills in what the panel says about the current neighbourhood: its name, prices and date.
  *
- * Needs `area` and `homes` to be loaded. The slider range comes from BUDGET, and the "close by"
- * sliders come from FACTORS in score.js.
+ * Call it whenever `area` changes, followed by `refresh`, which colours the price bars.
  */
-function buildPanel() {
+function drawArea() {
   $('area-name').textContent = area.name;
   document.title = `Edmonton home finder: ${area.name}`;
-  $('intro').textContent = 'Select any building for its details.';
-  $('source').append('Data from ',
+  $('source').replaceChildren('Data from ',
     el('a', { href: 'https://data.edmonton.ca', textContent: 'City of Edmonton Open Data' }),
     ' and ', el('a', { href: 'https://www.openstreetmap.org/copyright', textContent: 'OpenStreetMap' }),
     `, downloaded ${new Date(area.built + 'T12:00').toLocaleDateString('en-CA', { dateStyle: 'long' })}.`);
@@ -536,13 +562,22 @@ function buildPanel() {
     const last = from + BUDGET.step >= BUDGET.max;
     bins.push([from, prices.filter((p) => p >= from && (last || p < from + BUDGET.step)).length]);
   }
-  const tallest = Math.max(...bins.map(([, n]) => n));
-  $('histogram').append(...bins.map(([from, n]) => {
+  const tallest = Math.max(1, ...bins.map(([, n]) => n));
+  $('histogram').replaceChildren(...bins.map(([from, n]) => {
     const bar = el('i');
     bar.dataset.from = from;
     bar.style.height = `${(100 * n) / tallest}%`;
     return bar;
   }));
+}
+
+/**
+ * Sets up the side panel once at startup: the sliders, the colour switch and their handlers.
+ *
+ * The slider range comes from BUDGET, and the "close by" sliders come from FACTORS in score.js.
+ */
+function buildPanel() {
+  $('intro').textContent = 'Select any building for its details.';
 
   const low = $('budget-low'), high = $('budget-high');
   for (const input of [low, high]) Object.assign(input, BUDGET);
@@ -582,6 +617,146 @@ function buildPanel() {
   for (const radio of document.querySelectorAll('[name=mode]')) {
     radio.onchange = () => { state.mode = radio.value; refresh(); };
   }
+}
+
+// ---------- choosing a neighbourhood ----------
+
+/**
+ * Downloads one neighbourhood.
+ *
+ * @param {number} id Its id in city.json.
+ * @returns {Promise<Object>} The contents of its data file. Fails if it cannot be loaded.
+ */
+async function loadArea(id) {
+  const response = await fetch(`data/areas/${id}.json`);
+  if (!response.ok) throw new Error(`data/areas/${id}.json: ${response.status}`);
+  return response.json();
+}
+
+/**
+ * Makes a downloaded neighbourhood the current one, replacing `area`, `places`, `homes` and `index`.
+ *
+ * It does not redraw anything.
+ *
+ * @param {Object} data What `loadArea` returned.
+ */
+function useArea(data) {
+  area = data;
+  places = [];
+  byId.clear();
+  painted.clear();
+  for (const source of ['buildings', 'markers']) {
+    for (const f of area[source].features) {
+      const place = { ...f.properties, id: f.id, source, at: middle(f.geometry) };
+      if (place.kind === 'home') place.prices = place.homes ? place.homes.map(([, , value]) => value) : [place.value];
+      places.push(place);
+      byId.set(place.id, place);
+      delete f.properties.homes; // the map itself never needs these
+    }
+  }
+  homes = places.filter((p) => p.kind === 'home');
+  index = buildIndex(homes);
+}
+
+let wanted = null; // the id most recently asked for, while it downloads
+
+/**
+ * Switches the whole page to another neighbourhood, and remembers it in this browser.
+ *
+ * If it cannot be loaded, the current one stays and a message appears under the search box.
+ *
+ * @param {number} id Its id in city.json.
+ * @returns {Promise<boolean>} True once it is showing. False if it failed, or if another was chosen meanwhile.
+ */
+async function openArea(id) {
+  wanted = id;
+  if (id !== area.id) {
+    const { name } = city.areas.find((a) => a.id === id);
+    $('area-status').textContent = `Loading ${name}…`;
+    let data;
+    try { data = await loadArea(id); } catch (error) { console.warn(error); }
+    if (wanted !== id) return false;
+    if (!data) {
+      $('area-status').textContent = `${name} didn’t load. Check your connection and try again.`;
+      return false;
+    }
+    popup?.remove(); // while its building is still in `places`
+    useArea(data);
+    try { localStorage.setItem(AREA_STORE, id); } catch { /* private windows can refuse */ }
+    $('address-list').replaceChildren();
+    drawArea();
+    for (const source of ['boundary', 'buildings', 'markers', 'places']) map.getSource(source)?.setData(area[source]);
+    refresh();
+    drawPins();
+  }
+  $('area-status').textContent = '';
+  const [w, s, e, n] = area.bounds;
+  map.fitBounds([[w, s], [e, n]], { padding: 24, pitch: map.getPitch(), bearing: map.getBearing() });
+  return true;
+}
+
+/**
+ * Connects the neighbourhood search box once at startup.
+ *
+ * With nothing typed, it lists every neighbourhood. The arrow keys move through the list, Enter chooses and
+ * Escape closes it.
+ */
+function buildPicker() {
+  const input = $('area-search'), list = $('area-list');
+  let found = [], at = -1;
+
+  /**
+   * Highlights one line of the list.
+   *
+   * @param {number} i Its position, or -1 for none.
+   */
+  const mark = (i) => {
+    at = i;
+    for (const [n, line] of [...list.children].entries()) line.setAttribute('aria-selected', n === at);
+    if (found[at]) input.setAttribute('aria-activedescendant', list.children[at].id);
+    else input.removeAttribute('aria-activedescendant');
+    list.children[at]?.scrollIntoView({ block: 'nearest' });
+  };
+  /** Closes the list. */
+  const close = () => { list.hidden = true; input.setAttribute('aria-expanded', false); mark(-1); };
+  /**
+   * Switches to a neighbourhood and empties the box.
+   *
+   * @param {{id: number}} choice An entry of `found`.
+   */
+  const choose = ({ id }) => { input.value = ''; close(); input.blur(); openArea(id); };
+  /** Opens the list, or refills it to match what has been typed. */
+  const open = () => {
+    const typed = input.value.trim();
+    found = typed ? searchAreas(city.areas, typed) : city.areas;
+    list.replaceChildren(...found.map((a, i) => {
+      const line = el('li', { id: `area-${i}`, role: 'option' }, el('span', { textContent: a.name }),
+        el('small', { textContent: ALSO_KNOWN[a.id] ? `was ${ALSO_KNOWN[a.id]}` : plural(a.homes, 'home') }));
+      line.onclick = () => choose(a);
+      return line;
+    }));
+    list.hidden = !found.length;
+    input.setAttribute('aria-expanded', !list.hidden);
+    $('area-status').textContent = found.length ? '' : `No neighbourhood matches “${typed}”.`;
+    mark(typed && found.length ? 0 : -1);
+  };
+
+  list.onmousedown = (event) => event.preventDefault(); // keep typing in the box, so the list stays open for the click
+  input.onfocus = input.oninput = input.onclick = open;
+  input.onblur = () => {
+    if (input.value) $('area-status').textContent = ''; // it may say that nothing matched
+    input.value = '';
+    close();
+  };
+  input.onkeydown = (event) => {
+    if (event.key === 'Escape') return close();
+    if (event.key === 'Enter' && found[at] && !list.hidden) return choose(found[at]);
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    event.preventDefault();
+    if (list.hidden) open();
+    const next = at + (event.key === 'ArrowDown' ? 1 : -1);
+    if (found.length) mark(at < 0 && next < 0 ? found.length - 1 : (next + found.length) % found.length);
+  };
 }
 
 // ---------- widgets ----------
@@ -757,11 +932,11 @@ function details(place) {
     const addresses = [...new Set((place.homes ?? [[place.address]]).map(([address]) => address))];
     // With many addresses in one complex, leave the choice to the form.
     for (const address of addresses.length > 3 ? [''] : addresses) {
-      const known = state.saved.some((s) => s.address === address);
+      const known = state.saved.some((s) => s.area === area.id && s.address === address);
       const label = known && place.units === 1 ? 'Edit this home'
         : addresses.length > 1 && address ? `Consider ${address.split(' ')[0]}` : 'Consider this home';
       const button = el('button', { type: 'button', textContent: label });
-      button.onclick = () => openForm(state.saved.find((s) => s.address === address && place.units === 1) ?? { address });
+      button.onclick = () => openForm(state.saved.find((s) => s.area === area.id && s.address === address && place.units === 1) ?? { address });
       buttons.append(button);
     }
   }
@@ -945,25 +1120,19 @@ function listen() {
  */
 async function start() {
   try { state.basemap = known(localStorage.getItem(BASEMAP_STORE)); } catch { /* private windows can refuse */ }
-  const [data, style] = await Promise.all([
-    fetch(`data/areas/${FIRST_AREA}.json`).then((r) => {
-      if (!r.ok) throw new Error(`data/areas/${FIRST_AREA}.json: ${r.status}`);
-      return r.json();
-    }), basemap()]);
-  area = data;
-  for (const source of ['buildings', 'markers']) {
-    for (const f of area[source].features) {
-      const place = { ...f.properties, id: f.id, source, at: middle(f.geometry) };
-      if (place.kind === 'home') place.prices = place.homes ? place.homes.map(([, , value]) => value) : [place.value];
-      places.push(place);
-      byId.set(place.id, place);
-      delete f.properties.homes; // the map itself never needs these
-    }
-  }
-  homes = places.filter((p) => p.kind === 'home');
-  index = buildIndex(homes);
+  const styled = basemap(); // downloads while the homes do
+  const list = await fetch('data/city.json');
+  if (!list.ok) throw new Error(`data/city.json: ${list.status}`);
+  city = await list.json();
+  city.areas = city.areas.filter((a) => a.homes);
+  let last;
+  try { last = Number(localStorage.getItem(AREA_STORE)); } catch { /* private windows can refuse */ }
+  const [data, style] = await Promise.all([loadArea(city.areas.some((a) => a.id === last) ? last : FIRST_AREA), styled]);
+  useArea(data);
   loadSaved();
   buildPanel();
+  buildPicker();
+  drawArea();
   buildWidgets();
   buildForm();
   refresh();

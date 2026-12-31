@@ -40,11 +40,24 @@ body {
   display: grid; grid-template: auto minmax(0, 1fr) auto / 4rem 18.5rem; gap: .5rem;
 }
 .panel > * { pointer-events: auto; }
-.panel > header { grid-area: 1 / 1 / 2 / 3; justify-self: start; }
+.panel > header { grid-area: 1 / 1 / 2 / 3; position: relative; z-index: 1; } /* its list opens over the cards */
 .colours { grid-area: 3 / 1 / 4 / 3; }
 .panel > header, .colours, .rail, .card { border-radius: .375rem; background: var(--snow); box-shadow: var(--lift); }
 .panel > header, .colours { padding: .8rem 1rem .7rem; }
 .panel > header p { margin-top: .2rem; color: var(--ink-soft); font-size: .875rem; }
+
+.find { position: relative; margin-top: .6rem; }
+.find input { width: 100%; padding: .5rem .6rem .4rem; border: 1px solid var(--edge); border-radius: .25rem; font: inherit; color: inherit; background: var(--snow); }
+.find ul {
+  position: absolute; inset: calc(100% + .25rem) 0 auto; max-height: 17rem; margin: 0; padding: .25rem 0; overflow-y: auto;
+  border-radius: .375rem; background: var(--snow); box-shadow: 0 0 0 1px var(--line), 0 4px 14px rgb(27 42 51 / .3); list-style: none;
+}
+.find li { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; padding: .45rem .75rem .35rem; cursor: pointer; }
+.find li small { flex: none; color: var(--ink-soft); font-size: .8125rem; }
+.find li:hover { background: var(--frost); }
+.find [aria-selected=true] { background: var(--ink); color: var(--snow); }
+.find [aria-selected=true] small { color: inherit; }
+#area-status:empty { display: none; }
 
 .rail { grid-area: 2 / 1; align-self: start; max-height: 100%; overflow-y: auto; }
 .rail button {
@@ -216,7 +229,7 @@ a { color: inherit; }
 
 @media (max-width: 760px) {
   html, body { height: auto; }
-  #map { position: sticky; top: 0; z-index: 1; height: 52vh; }
+  #map { position: sticky; top: 0; z-index: 2; height: 52vh; } /* everything scrolls away under it */
   /* No room to float, so everything is stacked under the map. */
   .panel { position: static; display: block; padding: 1.25rem 1rem; background: var(--snow); }
   .panel > header, .colours, .card { padding: 0; box-shadow: none; }
