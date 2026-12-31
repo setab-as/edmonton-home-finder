@@ -7,7 +7,7 @@ const home = (o) => ({ transit: 100, bike: 50, park: 100, playground: 150, schoo
 
 test('closeness falls evenly from full marks to nothing', () => {
   assert.equal(closeness(20, transit), 1);
-  assert.equal(closeness(300, transit), 0.5);
+  assert.equal(closeness(475, transit), 0.5);
   assert.equal(closeness(900, transit), 0);
   assert.equal(closeness(null, transit), 0);
 });

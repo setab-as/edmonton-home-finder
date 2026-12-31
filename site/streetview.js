@@ -12,7 +12,8 @@ const spot = ([lng, lat]) => `${lat.toFixed(6)},${lng.toFixed(6)}`;
  * The address of a Street View that can sit inside our page.
  *
  * Google shows the nearest photo and turns the camera towards `at`. This needs no key, but Google does
- * not document it. If it stops working, switch to the Maps Embed API, which needs a free key.
+ * not document it. If it stops working, keep only the `mapsUrl` link: the version with a key does not
+ * allow street view on the same screen as another company's map, such as ours.
  *
  * @param {[number, number]} at Longitude and latitude.
  * @returns {string} An address for an iframe.

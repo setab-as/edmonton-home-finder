@@ -25,7 +25,7 @@ python scripts/build_data.py          # The Hamptons (id 4461)
 python scripts/build_data.py <id>     # another neighbourhood
 ```
 
-This downloads from [City of Edmonton Open Data](https://data.edmonton.ca) and replaces `site/data/area.json`. Neighbourhood ids are in the [neighbourhood list](https://data.edmonton.ca/d/3b6m-fezs). Only The Hamptons has been checked so far.
+This downloads from [City of Edmonton Open Data](https://data.edmonton.ca) and [OpenStreetMap](https://www.openstreetmap.org/copyright), and replaces `site/data/area.json`. Neighbourhood ids are in the [neighbourhood list](https://data.edmonton.ca/d/3b6m-fezs). Only The Hamptons has been checked so far.
 
 ## Update the live map
 
@@ -49,15 +49,18 @@ node --test "tests/*.test.mjs"
 | Path | What it does |
 |---|---|
 | `scripts/build_data.py` | Downloads the data, matches assessments to buildings, measures distances |
+| `scripts/routes.py` | Works out walking and driving distances along streets and paths |
 | `site/score.js` | Match scores and ranking. The distance limits are at the top |
 | `site/shortlist.js` | Finds a home from a typed address or link, and compares prices |
 | `site/streetview.js` | The Google Street View addresses |
-| `site/app.js` | The map and the side panel |
+| `site/app.js` | The map, the widgets and dark mode. The map colours are at the top |
 | `site/vendor/maplibre` | MapLibre GL JS 6.23.1, unmodified |
 
 **Matching.** An assessment belongs to the building outline it falls inside, or else the nearest one within 15 m. Outlines under 55 m² are treated as garages and skipped.
 
-**Scoring.** Each amenity earns full marks up close and falls evenly to zero further out. The match is the average, weighted by the sliders.
+**Distances.** A route starts on the street in the home's address and follows OpenStreetMap's streets, sidewalks and paths to the nearest amenity on foot. The driving distance is to that same amenity and obeys one-way streets. Both are worked out when the data is built, so the page itself never asks for a route.
+
+**Scoring.** Each amenity earns full marks within a short walk and falls evenly to zero further out. The match is the average, weighted by the sliders.
 
 ## Know the limits
 
@@ -66,7 +69,7 @@ node --test "tests/*.test.mjs"
 - Building outlines are from 2019. Newer homes without one appear as dots.
 - Residential accounts under $50,000 are left out. In The Hamptons there are 544, all under $10,000, and they appear to be parking stalls.
 - The City lists all the homes in a condo complex at one spot. The map shares them across the complex's buildings by using zoning areas: if the only homes in an area are condos, its other buildings are treated as part of the complex.
-- Distances are straight lines, not walking routes.
+- Distances are estimates. They are only as good as OpenStreetMap, where a missing path makes a walk look longer, and they end at the edge of a park or school, not at its door.
 - Street view uses a Google embed that needs no key, but that Google does not document, so it could stop working. The "Open in Google Maps" link under it is documented.
 
 The basemap is from [OpenFreeMap](https://openfreemap.org) and the typeface, Overpass, loads from Google Fonts, so the page needs an internet connection.

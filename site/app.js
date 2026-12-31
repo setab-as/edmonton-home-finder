@@ -3,23 +3,40 @@ import { FACTORS, closeness, homesInBudget, matchScore, rank, step } from './sco
 import { betterThan, buildIndex, find, gap, needsUnit, parseLink, parsePrice, suggest } from './shortlist.js';
 import { embedUrl, mapsUrl } from './streetview.js';
 
-const BASEMAP = 'https://tiles.openfreemap.org/styles/positron';
+// Colours the map needs from us. The rest of the page takes its colours from the top of style.css.
+// Each scale runs away from the map's own colour, so the highest band always stands out most.
+const THEMES = {
+  light: {
+    basemap: 'https://tiles.openfreemap.org/styles/positron',
+    value: ['#c49bcd', '#a870b4', '#874695', '#64266f', '#3f0d4a'],
+    match: ['#8fc2a6', '#63a586', '#3a8465', '#196246', '#063f2a'],
+    out: '#d9e0e3', other: '#aebbc2', place: '#1f7fc4', bar: '#7b8d97',
+    ink: '#1b2a33', halo: '#ffffff',
+  },
+  dark: {
+    basemap: 'https://tiles.openfreemap.org/styles/dark',
+    value: ['#744c82', '#9563a5', '#b780c8', '#d6a5e4', '#f4d3fb'],
+    match: ['#2f6b50', '#3f8b67', '#5cad85', '#8bcfaa', '#c5f0d6'],
+    out: '#26323a', other: '#44535c', place: '#5cb3f0', bar: '#7b8d97',
+    ink: '#e4ecef', halo: '#131c21',
+    // The dark street map is close to black, with names too faint to read, so it is recoloured.
+    street: { ground: '#131c21', water: '#1d3848', green: '#18281f', road: '#33434c', name: '#a3b4bd' },
+  },
+};
 const VALUE = {
-  colours: ['#c49bcd', '#a870b4', '#874695', '#64266f', '#3f0d4a'],
   edges: [400e3, 500e3, 600e3, 800e3],
   labels: ['Under $400K', '$400K', '$500K', '$600K', '$800K and up'],
 };
 const MATCH = {
-  colours: ['#8fc2a6', '#63a586', '#3a8465', '#196246', '#063f2a'],
   edges: [40, 55, 70, 85],
   labels: ['Under 40', '40', '55', '70', '85 to 100'],
 };
-const OUT = '#d9e0e3';
-const OTHER = '#aebbc2';
 const PICKED = '#f0a500';
-const PLACE = '#1f7fc4';
 const IMPORTANCE = ['Ignore', 'Nice to have', 'Important', 'Essential'];
 const STORE = 'edmonton-home-finder:shortlist';
+const THEME_STORE = 'edmonton-home-finder:theme'; // index.html reads this too
+const PHONE = matchMedia('(max-width: 760px)'); // the same width as in style.css
+const COVERED = 400; // pixels at the left of the map under the widgets, on wider screens
 const BUDGET = { min: 100e3, max: 1200e3, step: 50e3 };
 
 /**
@@ -77,6 +94,7 @@ const state = {
   budget: [BUDGET.min, BUDGET.max],
   weights: Object.fromEntries(FACTORS.map((f) => [f.key, 0])),
   picked: null,
+  theme: document.documentElement.dataset.theme, // set in index.html, before the page is drawn
   saved: [], // { address, unit, asking, link }
 };
 
@@ -97,6 +115,13 @@ const budget = () => [state.budget[0] === BUDGET.min ? 0 : state.budget[0],
  */
 const anyWeight = () => Object.values(state.weights).some(Boolean);
 
+/**
+ * The map colours for the current theme.
+ *
+ * @returns {Object} One entry of THEMES.
+ */
+const look = () => THEMES[state.theme];
+
 let map, area, index, homes = [], places = [], pins = [], popup;
 const byId = new globalThis.Map();
 const painted = new globalThis.Map();
@@ -114,7 +139,7 @@ const wholeOf = (place) => (place?.kind === 'part' ? byId.get(place.of) : place)
 /**
  * Decides the colour of one building. The first rule that applies wins.
  *
- * To change the colours or price bands, edit VALUE and MATCH at the top of this file. To add a
+ * To change the colours, edit THEMES at the top of this file, or VALUE and MATCH for the bands. To add a
  * rule, such as highlighting new homes, add an `if` here in the order it should win.
  *
  * @param {Object} building An entry of `places`.
@@ -123,12 +148,12 @@ const wholeOf = (place) => (place?.kind === 'part' ? byId.get(place.of) : place)
 function colourOf(building) {
   const place = wholeOf(building);
   if (place.id === state.picked) return PICKED;
-  if (place.kind === 'none') return OUT;
-  if (place.kind !== 'home') return OTHER;
-  if (!homesInBudget(place, budget())) return OUT;
-  if (state.mode === 'value') return VALUE.colours[step(place.value, VALUE.edges)];
+  if (place.kind === 'none') return look().out;
+  if (place.kind !== 'home') return look().other;
+  if (!homesInBudget(place, budget())) return look().out;
+  if (state.mode === 'value') return look().value[step(place.value, VALUE.edges)];
   const score = matchScore(place, state.weights);
-  return score == null ? OUT : MATCH.colours[step(score, MATCH.edges)];
+  return score == null ? look().out : look().match[step(score, MATCH.edges)];
 }
 
 /**
@@ -173,8 +198,8 @@ function drawBudget() {
   for (const bar of $('histogram').children) {
     const from = Number(bar.dataset.from);
     const inside = from >= low && from < high;
-    bar.style.background = !inside ? OUT
-      : state.mode === 'value' ? VALUE.colours[step(from, VALUE.edges)] : '#7b8d97';
+    bar.style.background = !inside ? look().out
+      : state.mode === 'value' ? look().value[step(from, VALUE.edges)] : look().bar;
   }
 }
 
@@ -185,14 +210,14 @@ function drawBudget() {
  */
 function drawLegend() {
   const scale = state.mode === 'value' ? VALUE : MATCH;
-  const ramp = el('div', { className: 'ramp' }, ...scale.colours.map((colour, i) => {
+  const ramp = el('div', { className: 'ramp' }, ...look()[state.mode].map((colour, i) => {
     const swatch = el('i');
     swatch.style.background = colour;
     return el('div', {}, swatch, scale.labels[i]);
   }));
-  const rows = [[OUT, 'Outside your budget, or no assessment here'], [OTHER, 'Rental building or business']];
+  const rows = [[look().out, 'Outside your budget, or no assessment here'], [look().other, 'Rental building or business']];
   const drawn = FACTORS.filter((f) => f.key !== 'park' && state.weights[f.key]).map((f) => f.label.toLowerCase());
-  if (drawn.length) rows.push([PLACE, `On the map: ${drawn.join(', ')}`]);
+  if (drawn.length) rows.push([look().place, `On the map: ${drawn.join(', ')}`]);
   const keys = rows.map(([colour, text]) => {
       const swatch = el('i');
       swatch.style.background = colour;
@@ -212,7 +237,9 @@ function drawBest() {
   const top = ready ? rank(homes.filter((h) => homesInBudget(h, limits)), state.weights).slice(0, 6) : [];
   $('best-empty').hidden = top.length > 0;
   $('best-empty').textContent = ready ? 'No homes in your budget. Widen it to see matches.'
-    : 'Move a slider above to rank the homes in your budget.';
+    : 'Say what you want close by, and the best homes in your budget will be listed here.';
+  $('see-nearby').hidden = ready;
+  $('see-matches').hidden = !ready;
   $('best').replaceChildren(...top.map(({ home, score }) => {
     const button = el('button', { type: 'button' },
       el('strong', { textContent: home.address }),
@@ -312,7 +339,7 @@ function drawShortlist() {
     if (!entry) card.append(el('p', { className: 'note', textContent: 'This address is no longer on the map.' }));
     else {
       card.append(el('p', { textContent: valueLine(saved, entry) }));
-      if (score == null) card.append(el('p', { className: 'note', textContent: 'Move a slider above to score it.' }));
+      if (score == null) card.append(el('p', { className: 'note', textContent: 'Say what you want close by to score it.' }));
       else {
         card.append(el('div', { className: 'measures' }, ...FACTORS.filter((f) => state.weights[f.key]).map((f) => {
           const fill = el('b');
@@ -395,6 +422,7 @@ function openForm(home = {}) {
   $('add-link').value = link;
   complain(null, '');
   showUnitField();
+  show('saved');
   $('add').open = true;
   $('add').scrollIntoView({ block: 'center' });
   $(!address ? 'add-address' : $('add-unit-row').hidden || unit ? 'add-asking' : 'add-unit').focus({ preventScroll: true });
@@ -494,9 +522,10 @@ function refreshSoon() {
 function buildPanel() {
   $('area-name').textContent = area.name;
   document.title = `Edmonton home finder: ${area.name}`;
-  $('intro').textContent = 'Set a budget, then say what you want close by. Select any building for its details.';
+  $('intro').textContent = 'Select any building for its details.';
   $('source').append('Data from ',
     el('a', { href: 'https://data.edmonton.ca', textContent: 'City of Edmonton Open Data' }),
+    ' and ', el('a', { href: 'https://www.openstreetmap.org/copyright', textContent: 'OpenStreetMap' }),
     `, downloaded ${new Date(area.built + 'T12:00').toLocaleDateString('en-CA', { dateStyle: 'long' })}.`);
 
   const prices = homes.flatMap((h) => h.prices);
@@ -553,6 +582,71 @@ function buildPanel() {
   }
 }
 
+// ---------- widgets ----------
+
+/**
+ * Opens one card and closes the others. On phones every card is already open, so it scrolls instead.
+ *
+ * @param {?string} name The `data-card` of a button in index.html, or null to close them all.
+ */
+function show(name) {
+  for (const tab of document.querySelectorAll('.rail button')) {
+    const open = tab.dataset.card === name;
+    tab.setAttribute('aria-expanded', open);
+    $(`${tab.dataset.card}-card`).classList.toggle('open', open);
+  }
+  if (name && PHONE.matches && map) $(`${name}-card`).scrollIntoView({ block: 'end' });
+}
+
+/**
+ * Connects the buttons that open and close cards. Call once at startup.
+ *
+ * To add a widget, add a button and a card to index.html. Nothing is needed here.
+ */
+function buildWidgets() {
+  for (const tab of document.querySelectorAll('.rail button')) {
+    const { card } = tab.dataset;
+    tab.onclick = () => show(tab.getAttribute('aria-expanded') === 'true' ? null : card);
+    const shut = el('button', { type: 'button', className: 'shut', textContent: '×', ariaLabel: 'Close' });
+    shut.onclick = () => { show(null); tab.focus(); };
+    $(`${card}-card`).prepend(shut);
+  }
+  $('see-matches').onclick = () => show('best');
+  $('see-nearby').onclick = () => show('nearby');
+  show('nearby');
+}
+
+/**
+ * Builds the dark mode button, which sits above the zoom buttons.
+ *
+ * @returns {Object} A MapLibre control, for `map.addControl`.
+ */
+function themeControl() {
+  const button = el('button', { type: 'button', className: 'theme', title: 'Dark mode', ariaLabel: 'Dark mode' });
+  button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"/></svg>';
+  button.setAttribute('aria-pressed', state.theme === 'dark');
+  button.onclick = () => {
+    setTheme(state.theme === 'dark' ? 'light' : 'dark');
+    button.setAttribute('aria-pressed', state.theme === 'dark');
+  };
+  const box = el('div', { className: 'maplibregl-ctrl maplibregl-ctrl-group' }, button);
+  return { onAdd: () => box, onRemove: () => box.remove() };
+}
+
+/**
+ * Switches between light and dark, and remembers the choice in this browser.
+ *
+ * @param {string} name A key of THEMES.
+ */
+async function setTheme(name) {
+  state.theme = document.documentElement.dataset.theme = name;
+  try { localStorage.setItem(THEME_STORE, name); } catch { /* it still works until the page closes */ }
+  refresh();
+  const style = await basemap();
+  // Someone may have switched back while the new street map was downloading.
+  if (state.theme === name) map.setStyle(style, { diff: false });
+}
+
 // ---------- details ----------
 
 /**
@@ -599,11 +693,12 @@ function details(place) {
   if (place.kind === 'home') {
     const score = matchScore(place, state.weights);
     if (score != null) box.append(el('p', { textContent: `Match: ${Math.round(score)} out of 100` }));
-    box.append(el('table', {}, ...FACTORS.map(({ key, one }) => {
+    const heads = ['Walk', 'Drive'].map((text) => el('th', { scope: 'col', textContent: text }));
+    box.append(el('table', {}, el('tr', {}, el('td'), ...heads), ...FACTORS.map(({ key, one }) => {
       const name = el('th', { scope: 'row', textContent: one });
       if (place[`${key}_name`]) name.append(el('small', { textContent: place[`${key}_name`] }));
-      return el('tr', {}, name,
-        el('td', { className: 'num', textContent: place[key] == null ? 'None nearby' : metres(place[key]) }));
+      return el('tr', {}, name, ...[place[key], place[`${key}_drive`]].map((far) =>
+        el('td', { className: 'num', textContent: far == null ? 'None' : metres(far) })));
     })));
     const look = el('button', { type: 'button', className: 'quiet', textContent: 'Street view' });
     // The popup sits on the building that was clicked, which in a condo complex may not be `place`.
@@ -665,9 +760,25 @@ function pick(building, fly = false) {
     .setLngLat(building.at).setDOMContent(details(place)).addTo(map);
   const mine = popup;
   popup.on('close', () => { if (popup === mine) { state.picked = null; popup = null; paint(); } });
-  // Aim below the middle, which leaves room for the popup above the building.
-  if (fly) map.flyTo({ center: place.at, zoom: 17, pitch: 55, offset: [0, map.getContainer().clientHeight * 0.35] });
+  if (fly) {
+    // Aim low enough to leave room for the popup above the building.
+    const height = map.getContainer().clientHeight;
+    const low = Math.min(height - 24, Math.max(height * 0.85, popup.getElement().offsetHeight + 20));
+    map.flyTo({ center: place.at, zoom: 17, pitch: 55, offset: [0, low - height / 2] });
+  } else makeRoom();
   paint();
+}
+
+/**
+ * Nudges the map if the popup has opened under the widgets or past the edge of the map.
+ */
+function makeRoom() {
+  const box = popup.getElement().getBoundingClientRect();
+  const edge = map.getContainer().getBoundingClientRect();
+  const nudge = (from, to, least, most) => (from < least ? from - least : Math.max(0, Math.min(to - most, from - least)));
+  const x = nudge(box.left, box.right, edge.left + (PHONE.matches ? 8 : COVERED), edge.right - 8);
+  const y = nudge(box.top, box.bottom, edge.top + 8, edge.bottom - 44); // clear of the map credits
+  if (x || y) map.panBy([x, y]);
 }
 
 // ---------- map ----------
@@ -688,20 +799,39 @@ function middle(geometry) {
 /**
  * Downloads the street map style, without its own buildings since we draw ours.
  *
- * To use a different street map, change BASEMAP at the top of this file.
+ * To use a different street map, change `basemap` in THEMES at the top of this file.
  *
  * @returns {Promise<Object>} A MapLibre style, or a plain background if the download fails.
  */
 async function basemap() {
   try {
-    const response = await fetch(BASEMAP);
+    const response = await fetch(look().basemap);
     if (!response.ok) throw new Error(response.status);
     const style = await response.json();
     style.layers = style.layers.filter((l) => l.id !== 'building');
+    if (look().street) recolour(style.layers, look().street);
     return style;
   } catch (error) {
     console.warn('Basemap unavailable, showing homes only.', error);
-    return { version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#edf2f4' } }] };
+    return { version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': look().street?.ground ?? '#edf2f4' } }] };
+  }
+}
+
+/**
+ * Changes the main colours of a street map.
+ *
+ * @param {Object[]} layers The layers of a MapLibre style. They are changed in place.
+ * @param {Object} colours The `street` of an entry in THEMES.
+ */
+function recolour(layers, { ground, water, green, road, name }) {
+  for (const { id, type, paint = {} } of layers) {
+    if (type === 'background') paint['background-color'] = ground;
+    else if (type === 'symbol') Object.assign(paint, { 'text-color': name, 'text-halo-color': ground });
+    else if (type === 'fill' && id.startsWith('water')) paint['fill-color'] = water;
+    else if (type === 'fill' && /wood|park/.test(id)) paint['fill-color'] = green;
+    else if (type === 'fill' && id.startsWith('landuse')) paint['fill-color'] = ground;
+    else if (type === 'line' && id === 'waterway') paint['line-color'] = water;
+    else if (type === 'line' && /^highway/.test(id)) paint['line-color'] = id.endsWith('casing') ? ground : road;
   }
 }
 
@@ -709,12 +839,14 @@ async function basemap() {
  * Adds our data to the map: the boundary, buildings, dots and amenities.
  *
  * A source is data and a layer is how to draw it. Layers added with `firstLabel` sit underneath the
- * street names. Amenity layers start hidden, and `paint` shows them. Call once, after the map loads.
+ * street names. Amenity layers start hidden, and `paint` shows them. Call each time a street map
+ * has loaded, because changing the street map clears everything.
  */
 function addLayers() {
+  const { ink, halo, place: placeColour } = look();
   const firstLabel = map.getStyle().layers.find((l) => l.type === 'symbol')?.id;
   const canLabel = Boolean(map.getStyle().glyphs);
-  const colour = ['to-color', ['coalesce', ['feature-state', 'colour'], OUT]];
+  const colour = ['to-color', ['coalesce', ['feature-state', 'colour'], look().out]];
 
   map.addSource('boundary', { type: 'geojson', data: area.boundary });
   map.addSource('buildings', { type: 'geojson', data: area.buildings,
@@ -723,25 +855,25 @@ function addLayers() {
   map.addSource('places', { type: 'geojson', data: area.places });
 
   map.addLayer({ id: 'boundary', type: 'line', source: 'boundary',
-    paint: { 'line-color': '#1b2a33', 'line-width': 1.5, 'line-dasharray': [3, 2] } }, firstLabel);
+    paint: { 'line-color': ink, 'line-width': 1.5, 'line-dasharray': [3, 2] } }, firstLabel);
   map.addLayer({ id: 'near-bike', type: 'line', source: 'places', filter: ['==', ['get', 'kind'], 'bike'],
-    layout: { visibility: 'none' }, paint: { 'line-color': PLACE, 'line-width': 3 } }, firstLabel);
+    layout: { visibility: 'none' }, paint: { 'line-color': placeColour, 'line-width': 3 } }, firstLabel);
   map.addLayer({ id: 'buildings', type: 'fill-extrusion', source: 'buildings', paint: {
     'fill-extrusion-color': colour, 'fill-extrusion-height': ['max', ['get', 'height'], 2],
     'fill-extrusion-vertical-gradient': true } }, firstLabel);
   map.addLayer({ id: 'markers', type: 'circle', source: 'markers', paint: {
-    'circle-color': colour, 'circle-radius': 6, 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } });
+    'circle-color': colour, 'circle-radius': 6, 'circle-stroke-color': halo, 'circle-stroke-width': 2 } });
 
   for (const key of ['transit', 'playground', 'school']) {
     const filter = ['==', ['get', 'kind'], key];
     map.addLayer({ id: `near-${key}`, type: 'circle', source: 'places', filter, layout: { visibility: 'none' }, paint: {
-      'circle-color': PLACE, 'circle-radius': key === 'transit' ? 4 : 7,
-      'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } });
+      'circle-color': placeColour, 'circle-radius': key === 'transit' ? 4 : 7,
+      'circle-stroke-color': halo, 'circle-stroke-width': 2 } });
     if (canLabel && key !== 'transit') {
       map.addLayer({ id: `near-${key}-name`, type: 'symbol', source: 'places', filter,
         layout: { visibility: 'none', 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'],
           'text-size': 13, 'text-anchor': 'top', 'text-offset': [0, 0.8], 'text-max-width': 9 },
-        paint: { 'text-color': '#1b2a33', 'text-halo-color': '#fff', 'text-halo-width': 2 } });
+        paint: { 'text-color': ink, 'text-halo-color': halo, 'text-halo-width': 2 } });
     }
   }
 }
@@ -749,7 +881,7 @@ function addLayers() {
 /**
  * Connects the mouse to the map: click to select, and hover for a label.
  *
- * Touch screens get clicks only. Call once, after `addLayers`.
+ * Touch screens get clicks only. Call once, after the first `addLayers`.
  */
 function listen() {
   const layers = ['markers', 'buildings'];
@@ -759,7 +891,7 @@ function listen() {
    * @param {Object} e A MapLibre mouse event.
    * @returns {Object|undefined} The entry of `places`, or undefined over empty map.
    */
-  const under = (e) => byId.get(map.queryRenderedFeatures(e.point, { layers })[0]?.id);
+  const under = (e) => map.getLayer('buildings') && byId.get(map.queryRenderedFeatures(e.point, { layers })[0]?.id);
   map.on('click', (e) => {
     const place = under(e);
     if (place) pick(place);
@@ -802,17 +934,27 @@ async function start() {
   index = buildIndex(homes);
   loadSaved();
   buildPanel();
+  buildWidgets();
   buildForm();
   refresh();
 
   const [w, s, e, n] = area.bounds;
   map = new Map({ container: 'map', style, bounds: [[w, s], [e, n]], fitBoundsOptions: { padding: 24 },
     maxPitch: 70, canvasContextAttributes: { antialias: true } });
+  /** Centres the map in the part that the widgets leave clear. */
+  const clear = () => map.setPadding({ left: PHONE.matches ? 0 : COVERED, top: 0, right: 0, bottom: 0 });
+  clear();
+  map.fitBounds([[w, s], [e, n]], { padding: 24, animate: false });
+  PHONE.onchange = clear;
+  map.addControl(themeControl(), 'top-right');
   map.addControl(new NavigationControl({ visualizePitch: true }), 'top-right');
-  map.on('load', () => {
+  map.on('style.load', () => {
+    painted.clear();
     addLayers();
-    listen();
     paint();
+  });
+  map.on('load', () => {
+    listen();
     drawPins();
     // Arrive looking straight down, then tilt to reveal the third dimension.
     map.easeTo({ pitch: 55, bearing: -25, zoom: map.getZoom() + 0.25, duration: 2200 });

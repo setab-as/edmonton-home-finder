@@ -15,7 +15,7 @@
 ## Approaches
 
 1. **Google embed without a key (chosen).** Nothing to set up. It is not in Google's documentation, so it could stop working.
-2. Google Maps Embed API. Documented and free, but needs a billing account and a key that would be public in this repo.
+2. Google Maps Embed API. Documented and free, but needs a billing account and a public key. Google's terms for it also rule out street view on the same screen as a map that is not Google's, so it is not a fallback either.
 3. A link to Google Maps only. Documented, but leaves the page.
 
 Mapillary and Panoramax were ruled out: neither has photos of the residential streets in The Hamptons.

@@ -1,5 +1,7 @@
 """Build the map data for one Edmonton neighbourhood from the City's open data portal.
 
+Streets and paths, for walking and driving distances, come from OpenStreetMap.
+
     python scripts/build_data.py            # The Hamptons
     python scripts/build_data.py 4461       # any neighbourhood id
 
@@ -16,6 +18,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 
+import routes
+
 PORTAL = "https://data.edmonton.ca/resource/"
 OUT = Path(__file__).resolve().parent.parent / "site" / "data" / "area.json"
 PAGE = 50_000
@@ -30,6 +34,8 @@ SNAP_METRES = 15
 MIN_CONDO_HOMES = 3
 # Look this far past the boundary, so homes at the edge still find their nearest stop.
 AMENITY_MARGIN = 2_500
+# Streets reach a little further still, for routes that leave the area and come back.
+STREET_MARGIN = 3_000
 
 
 # ---------- geometry (everything in metres on a flat local plane) ----------
@@ -345,7 +351,7 @@ def box_query(field, box):
 
 
 def download(area_id, boundary):
-    """Download all the datasets, five at a time.
+    """Download all the datasets and the streets, five at a time.
 
     To add a dataset, add a line to `jobs` holding the arguments for `fetch`.
 
@@ -369,6 +375,7 @@ def download(area_id, boundary):
     }
     with ThreadPoolExecutor(5) as pool:
         running = {name: pool.submit(fetch, *args) for name, args in jobs.items()}
+        running["streets"] = pool.submit(routes.download, bounds(boundary, STREET_MARGIN))
         return {name: job.result() for name, job in running.items()}
 
 
@@ -485,8 +492,10 @@ def build(area_id):
 
     places = amenities(raw, plane, bounds(boundary, AMENITY_MARGIN))
 
+    measured = []  # (facts about a building, where it is), for the distances below
+
     def describe(groups):
-        """Summarise one building and add its distance to each type of amenity.
+        """Summarise one building, and note where it is so that its distances can be added.
 
         :param groups: list of ((longitude, latitude), accounts) belonging to the building.
         :return: dict for the map, or None if it holds only parking.
@@ -496,13 +505,21 @@ def build(area_id):
             return None
         lon = statistics.mean(p[0] for p, _ in groups)
         lat = statistics.mean(p[1] for p, _ in groups)
-        for key, shapes in places.items():
-            d, shape = nearest(*plane.xy((lon, lat)), shapes)
-            info[key] = None if d is None else round(d)
-            info[key + "_name"] = shape.info["name"] if shape else ""
+        measured.append((info, plane.xy((lon, lat))))
         return info
 
     known = {i: info for i, groups in on_building.items() if (info := describe(groups))}
+    alone = [(lonlat, info) for lonlat, accounts in loose if (info := describe([(lonlat, accounts)]))]
+
+    walk, drive = (routes.Network(raw["streets"], plane, mode) for mode in ("walk", "drive"))
+    spots = [(xy, info["address"]) for info, xy in measured]
+    for key, shapes in places.items():
+        for (info, _), (on_foot, by_car, shape) in zip(
+                measured, routes.measure(spots, shapes, walk, drive)):
+            info[key] = None if on_foot is None else round(on_foot)
+            info[key + "_drive"] = None if by_car is None else round(by_car)
+            info[key + "_name"] = shape.info["name"] if shape else ""
+
     zones = [s for r in raw["zones"] if r.get("geometry_multipolygon")
              for s in polygons(r["geometry_multipolygon"], plane)]
     shared = share_condos(buildings, {i: info["units"] if info["kind"] == "home" else 0
@@ -519,9 +536,8 @@ def build(area_id):
                          "geometry": {"type": "Polygon", "coordinates": b.info["coordinates"]},
                          "properties": {"height": b.info["height"], **info}})
     markers = []
-    for lonlat, accounts in loose:
-        info = describe([(lonlat, accounts)])
-        if info and info["kind"] == "home":
+    for lonlat, info in alone:
+        if info["kind"] == "home":
             markers.append({"type": "Feature", "id": 100_000 + len(markers),
                             "geometry": {"type": "Point",
                                          "coordinates": [round(c, 6) for c in lonlat]},
@@ -529,8 +545,8 @@ def build(area_id):
 
     # Draw bike routes only where they pass near the neighbourhood.
     half_w, half_h = (box[2] - box[0]) / 2 * plane.kx + 300, (box[3] - box[1]) / 2 * plane.ky + 300
-    routes = [s for s in places["bike"] if s.box[0] < half_w and s.box[2] > -half_w
-              and s.box[1] < half_h and s.box[3] > -half_h]
+    drawn = [s for s in places["bike"] if s.box[0] < half_w and s.box[2] > -half_w
+             and s.box[1] < half_h and s.box[3] > -half_h]
 
     def collection(items):
         """Wrap features in the GeoJSON container that MapLibre expects.
@@ -549,7 +565,7 @@ def build(area_id):
              "geometry": {"type": "Point", "coordinates": s.info["at"]}}
             for k in ("transit", "playground", "school") for s in places[k]] + [
             {"type": "Feature", "properties": {"kind": "bike"},
-             "geometry": {"type": "LineString", "coordinates": s.info["line"]}} for s in routes]),
+             "geometry": {"type": "LineString", "coordinates": s.info["line"]}} for s in drawn]),
     }
 
 
