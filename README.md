@@ -2,6 +2,8 @@
 
 A 3D map of assessed home values in Edmonton that also ranks homes by what you want close by: bus stops, bike routes, parks, playgrounds and schools. It covers one neighbourhood so far, The Hamptons.
 
+**Live map:** https://setab-as.github.io/edmonton-home-finder/
+
 ## Run it
 
 You need Python 3.9 or newer. There is nothing to install.
@@ -20,6 +22,14 @@ python scripts/build_data.py <id>     # another neighbourhood
 ```
 
 This downloads from [City of Edmonton Open Data](https://data.edmonton.ca) and replaces `site/data/area.json`. Neighbourhood ids are in the [neighbourhood list](https://data.edmonton.ca/d/3b6m-fezs). Only The Hamptons has been checked so far.
+
+## Update the live map
+
+GitHub Pages serves the `gh-pages` branch, which is a copy of `site/`. Commit your changes, then:
+
+```
+git subtree push --prefix site origin gh-pages
+```
 
 ## Test it
 
