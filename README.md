@@ -4,6 +4,8 @@ A 3D map of assessed home values in Edmonton that also ranks homes by what you w
 
 Found a listing you like? Add its address and asking price to see how it scores on what matters to you, and how the price compares with the City's assessment. Your list is saved in your browser and never sent anywhere.
 
+The layers button at the top right switches the map between Plain, Streets and Satellite.
+
 Press "Street view" on any home to look around outside it. Google receives that home's location, and only when you press the button.
 
 **Live map:** https://setab-as.github.io/edmonton-home-finder/
@@ -52,6 +54,7 @@ node --test "tests/*.test.mjs"
 | `scripts/routes.py` | Works out walking and driving distances along streets and paths |
 | `site/score.js` | Match scores and ranking. The distance limits are at the top |
 | `site/shortlist.js` | Finds a home from a typed address or link, and compares prices |
+| `site/basemaps.js` | The Plain, Streets and Satellite maps |
 | `site/streetview.js` | The Google Street View addresses |
 | `site/app.js` | The map, the widgets and dark mode. The map colours are at the top |
 | `site/vendor/maplibre` | MapLibre GL JS 6.23.1, unmodified |
@@ -71,5 +74,6 @@ node --test "tests/*.test.mjs"
 - The City lists all the homes in a condo complex at one spot. The map shares them across the complex's buildings by using zoning areas: if the only homes in an area are condos, its other buildings are treated as part of the complex.
 - Distances are estimates. They are only as good as OpenStreetMap, where a missing path makes a walk look longer, and they end at the edge of a park or school, not at its door.
 - Street view uses a Google embed that needs no key, but that Google does not document, so it could stop working. The "Open in Google Maps" link under it is documented.
+- Satellite uses Esri's World Imagery without an account. It works, but Esri's terms for using it that way have not been confirmed.
 
-The basemap is from [OpenFreeMap](https://openfreemap.org) and the typeface, Overpass, loads from Google Fonts, so the page needs an internet connection.
+The street maps are from [OpenFreeMap](https://openfreemap.org), the aerial photos are from [Esri](https://www.esri.com) (Esri, Vantor, Earthstar Geographics, and the GIS User Community), and the typeface, Overpass, loads from Google Fonts. The page needs an internet connection.
