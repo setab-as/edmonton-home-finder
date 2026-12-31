@@ -99,12 +99,15 @@ output, .num { font-variant-numeric: tabular-nums; }
 #add [aria-invalid=true] { border-color: #b3261e; border-width: 2px; }
 #add-error { color: #b3261e; font-size: .875rem; }
 #add-error:empty { display: none; }
-#add-form > button, .home > button {
+#add-form > button, .home .buttons button {
   margin-top: .75rem; padding: .5rem .9rem .4rem; border: 0; border-radius: .375rem;
   background: var(--ink); color: var(--snow); font: inherit; font-weight: 600; cursor: pointer;
 }
-.home > button { display: block; width: 100%; font-size: .875rem; }
-.home > button + button { margin-top: .4rem; }
+/* Side by side when they fit, which keeps the popup short. */
+.home .buttons { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .75rem; }
+.home .buttons button { flex: 1 1 auto; margin: 0; padding-inline: .5rem; font-size: .875rem; }
+.home .buttons .quiet:nth-last-child(n+3) { flex-basis: 100%; }
+.home .buttons .quiet { box-shadow: inset 0 0 0 1px var(--ink); background: none; color: var(--ink); }
 .pin {
   padding: .3rem .5rem .2rem; border: 2px solid var(--snow); border-radius: .375rem; background: var(--ink); color: var(--snow);
   font: 600 .875rem/1.1 Overpass, "Segoe UI", system-ui, sans-serif; cursor: pointer; box-shadow: 0 1px 4px rgb(27 42 51 / .45);
@@ -123,6 +126,19 @@ a { color: inherit; }
 .home th small { display: block; color: var(--ink-soft); font-size: .75rem; line-height: 1.2; }
 .tip .maplibregl-popup-content { padding: .4rem .6rem .3rem; pointer-events: none; }
 
+#street {
+  width: min(70rem, 100vw - 2rem); max-width: none; height: min(46rem, 100dvh - 2rem); max-height: none;
+  padding: 1rem 1.1rem .9rem; border: 0; border-radius: .375rem; color: var(--ink); background: var(--snow);
+}
+#street[open] { display: flex; flex-direction: column; }
+#street::backdrop { background: rgb(27 42 51 / .6); }
+#street button {
+  padding: .5rem .9rem .4rem; border: 0; border-radius: .375rem;
+  background: var(--ink); color: var(--snow); font: inherit; font-weight: 600; cursor: pointer;
+}
+#street-view { flex: 1; min-height: 0; margin-top: .4rem; background: var(--frost); }
+#street-view iframe { display: block; width: 100%; height: 100%; border: 0; }
+
 @media (max-width: 760px) {
   html, body { height: auto; }
   body { display: block; }
@@ -130,5 +146,6 @@ a { color: inherit; }
   .panel { overflow: visible; padding: 1.25rem 1rem; }
   /* A shorter popup, so that all of it fits in the smaller map. */
   .home th small { display: none; }
-  .home th, .home td { padding-block: .1rem; }
+  .home th, .home td { padding-block: 0; }
+  .maplibregl-popup:not(.tip) .maplibregl-popup-content { padding-block: .6rem; }
 }

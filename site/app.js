@@ -1,6 +1,7 @@
 import { Map, Marker, NavigationControl, Popup } from './vendor/maplibre/maplibre-gl.mjs';
 import { FACTORS, closeness, homesInBudget, matchScore, rank, step } from './score.js';
 import { betterThan, buildIndex, find, gap, needsUnit, parseLink, parsePrice, suggest } from './shortlist.js';
+import { embedUrl, mapsUrl } from './streetview.js';
 
 const BASEMAP = 'https://tiles.openfreemap.org/styles/positron';
 const VALUE = {
@@ -604,18 +605,41 @@ function details(place) {
       return el('tr', {}, name,
         el('td', { className: 'num', textContent: place[key] == null ? 'None nearby' : metres(place[key]) }));
     })));
+    const look = el('button', { type: 'button', className: 'quiet', textContent: 'Street view' });
+    // The popup sits on the building that was clicked, which in a condo complex may not be `place`.
+    look.onclick = () => openStreetView(place.address, popup.getLngLat().toArray());
+    const buttons = el('div', { className: 'buttons' }, look);
+    box.append(buttons);
     const addresses = [...new Set((place.homes ?? [[place.address]]).map(([address]) => address))];
     // With many addresses in one complex, leave the choice to the form.
     for (const address of addresses.length > 3 ? [''] : addresses) {
       const known = state.saved.some((s) => s.address === address);
       const label = known && place.units === 1 ? 'Edit this home'
-        : addresses.length > 1 && address ? `Consider ${address}` : 'Consider this home';
+        : addresses.length > 1 && address ? `Consider ${address.split(' ')[0]}` : 'Consider this home';
       const button = el('button', { type: 'button', textContent: label });
       button.onclick = () => openForm(state.saved.find((s) => s.address === address && place.units === 1) ?? { address });
-      box.append(button);
+      buttons.append(button);
     }
   }
   return box;
+}
+
+/**
+ * Opens Google Street View over the map, facing a home.
+ *
+ * Google is not told the home's location before this runs. Closing the window removes the viewer again.
+ *
+ * @param {string} title The address to show above the viewer.
+ * @param {[number, number]} at Longitude and latitude of the building.
+ */
+function openStreetView(title, at) {
+  const dialog = $('street');
+  $('street-title').textContent = title;
+  $('street-link').href = mapsUrl(at);
+  $('street-view').replaceChildren(
+    el('iframe', { src: embedUrl(at), title: `Street view of ${title}`, allowFullscreen: true }));
+  dialog.onclose = () => $('street-view').replaceChildren();
+  dialog.showModal();
 }
 
 /**
@@ -637,7 +661,7 @@ function pick(building, fly = false) {
   const place = wholeOf(building);
   popup?.remove();
   state.picked = place.id;
-  popup = new Popup({ maxWidth: '18rem', offset: 12 })
+  popup = new Popup({ maxWidth: '19rem', offset: 12, ...(fly && { anchor: 'bottom' }) })
     .setLngLat(building.at).setDOMContent(details(place)).addTo(map);
   const mine = popup;
   popup.on('close', () => { if (popup === mine) { state.picked = null; popup = null; paint(); } });

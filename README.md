@@ -4,6 +4,8 @@ A 3D map of assessed home values in Edmonton that also ranks homes by what you w
 
 Found a listing you like? Add its address and asking price to see how it scores on what matters to you, and how the price compares with the City's assessment. Your list is saved in your browser and never sent anywhere.
 
+Press "Street view" on any home to look around outside it. Google receives that home's location, and only when you press the button.
+
 **Live map:** https://setab-as.github.io/edmonton-home-finder/
 
 ## Run it
@@ -49,6 +51,7 @@ node --test "tests/*.test.mjs"
 | `scripts/build_data.py` | Downloads the data, matches assessments to buildings, measures distances |
 | `site/score.js` | Match scores and ranking. The distance limits are at the top |
 | `site/shortlist.js` | Finds a home from a typed address or link, and compares prices |
+| `site/streetview.js` | The Google Street View addresses |
 | `site/app.js` | The map and the side panel |
 | `site/vendor/maplibre` | MapLibre GL JS 6.23.1, unmodified |
 
@@ -64,5 +67,6 @@ node --test "tests/*.test.mjs"
 - Residential accounts under $50,000 are left out. In The Hamptons there are 544, all under $10,000, and they appear to be parking stalls.
 - The City lists all the homes in a condo complex at one spot. The map shares them across the complex's buildings by using zoning areas: if the only homes in an area are condos, its other buildings are treated as part of the complex.
 - Distances are straight lines, not walking routes.
+- Street view uses a Google embed that needs no key, but that Google does not document, so it could stop working. The "Open in Google Maps" link under it is documented.
 
 The basemap is from [OpenFreeMap](https://openfreemap.org) and the typeface, Overpass, loads from Google Fonts, so the page needs an internet connection.
