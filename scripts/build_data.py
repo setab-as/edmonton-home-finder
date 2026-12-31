@@ -1,0 +1,352 @@
+"""Build the map data for one Edmonton neighbourhood from the City's open data portal.
+
+    python scripts/build_data.py            # The Hamptons
+    python scripts/build_data.py 4461       # any neighbourhood id
+
+Needs only the Python standard library. Writes site/data/area.json.
+"""
+import json
+import math
+import statistics
+import sys
+import urllib.parse
+import urllib.request
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
+from pathlib import Path
+
+PORTAL = "https://data.edmonton.ca/resource/"
+OUT = Path(__file__).resolve().parent.parent / "site" / "data" / "area.json"
+PAGE = 50_000
+
+# Residential accounts below this are titled parking stalls and storage, not homes.
+MIN_HOME_VALUE = 50_000
+# Outlines smaller than this are garages and sheds; never the home itself.
+MIN_HOUSE_AREA = 55
+# How far an assessment point may sit from the outline it belongs to.
+SNAP_METRES = 15
+# Look this far past the boundary, so homes at the edge still find their nearest stop.
+AMENITY_MARGIN = 2_500
+
+
+# ---------- geometry (everything in metres on a flat local plane) ----------
+
+class Plane:
+    def __init__(self, lon, lat):
+        self.lon, self.lat = lon, lat
+        self.kx = 111_320 * math.cos(math.radians(lat))
+        self.ky = 111_320
+
+    def xy(self, p):
+        return (float(p[0]) - self.lon) * self.kx, (float(p[1]) - self.lat) * self.ky
+
+
+class Shape:
+    """A point, line or polygon as lists of vertices, with its bounding box."""
+
+    def __init__(self, paths, closed=False, holes=(), info=None):
+        self.paths, self.closed, self.holes, self.info = paths, closed, holes, info
+        xs = [x for path in paths for x, _ in path]
+        ys = [y for path in paths for _, y in path]
+        self.box = min(xs), min(ys), max(xs), max(ys)
+
+    def box_distance(self, x, y):
+        x0, y0, x1, y1 = self.box
+        return math.hypot(max(x0 - x, 0, x - x1), max(y0 - y, 0, y - y1))
+
+    def contains(self, x, y):
+        return (self.closed and any(in_ring(x, y, r) for r in self.paths)
+                and not any(in_ring(x, y, r) for r in self.holes))
+
+    def distance(self, x, y):
+        if self.contains(x, y):
+            return 0.0
+        return min(path_distance(x, y, p) for p in (*self.paths, *self.holes))
+
+
+def in_ring(x, y, ring):
+    inside, j = False, len(ring) - 1
+    for i, (xi, yi) in enumerate(ring):
+        xj, yj = ring[j]
+        if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / (yj - yi) + xi:
+            inside = not inside
+        j = i
+    return inside
+
+
+def path_distance(x, y, path):
+    if len(path) == 1:
+        return math.hypot(path[0][0] - x, path[0][1] - y)
+    best = math.inf
+    for (ax, ay), (bx, by) in zip(path, path[1:]):
+        dx, dy = bx - ax, by - ay
+        length2 = dx * dx + dy * dy
+        t = max(0, min(1, ((x - ax) * dx + (y - ay) * dy) / length2)) if length2 else 0
+        best = min(best, math.hypot(ax + t * dx - x, ay + t * dy - y))
+    return best
+
+
+def ring_area(ring):
+    return abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(ring, ring[1:] + ring[:1]))) / 2
+
+
+def nearest(x, y, shapes, limit=math.inf):
+    """(distance, shape) of the closest shape within limit, else (None, None)."""
+    best, found = limit, None
+    for gap, i in sorted((s.box_distance(x, y), i) for i, s in enumerate(shapes)):
+        if gap > best:
+            break
+        d = shapes[i].distance(x, y)
+        if d <= best and (found is None or d < best):
+            best, found = d, shapes[i]
+    return (best, found) if found else (None, None)
+
+
+def polygons(geometry, plane):
+    """One Shape per polygon of a MultiPolygon."""
+    return [Shape([[plane.xy(p) for p in poly[0]]], True,
+                  [[plane.xy(p) for p in hole] for hole in poly[1:]])
+            for poly in geometry["coordinates"]]
+
+
+# ---------- matching assessments to buildings ----------
+
+def match_building(x, y, shapes):
+    """The outline a home belongs to: the one it is in, else the nearest house-sized one."""
+    close = [s for s in shapes
+             if s.info["area"] >= MIN_HOUSE_AREA and s.box_distance(x, y) <= SNAP_METRES]
+    return nearest(x, y, close, SNAP_METRES)[1]
+
+
+def address_of(row):
+    street = row.get("street_name", "").title()
+    if street[-3:] in (" Nw", " Sw", " Ne", " Se"):
+        street = street[:-2] + street[-2:].upper()
+    return f'{row.get("house_number", "")} {street}'.strip()
+
+
+def kind_of(accounts):
+    classes = {a["tax_class"] for a in accounts}
+    if "Residential" in classes:
+        return "home"
+    return "rental" if "Other Residential" in classes else "business"
+
+
+def summarise(accounts):
+    """What the map says about a building, from every account on it."""
+    kind = kind_of(accounts)
+    if kind == "home":
+        accounts = [a for a in accounts
+                    if a["tax_class"] == "Residential" and a["value"] >= MIN_HOME_VALUE]
+        if not accounts:
+            return None
+    values = [a["value"] for a in accounts]
+    years = [a["year"] for a in accounts if a["year"]]
+    addresses = sorted({a["address"] for a in accounts if a["address"]})
+    out = {"kind": kind, "units": len(accounts), "address": addresses[0] if addresses else "",
+           "addresses": len(addresses), "year": round(statistics.median(years)) if years else None}
+    if kind == "home":
+        out |= {"value": round(statistics.median(values)), "low": min(values), "high": max(values),
+                "prices": sorted(values)}
+        if len(accounts) == 1:
+            out["lot"] = accounts[0]["lot"]
+    else:
+        out["total"] = sum(values)
+    return out
+
+
+# ---------- the portal ----------
+
+def fetch(dataset, where="", select=""):
+    rows = []
+    while True:
+        params = {"$limit": PAGE, "$offset": len(rows), "$order": ":id"}
+        if where:
+            params["$where"] = where
+        if select:
+            params["$select"] = select
+        with urllib.request.urlopen(f"{PORTAL}{dataset}.json?{urllib.parse.urlencode(params)}",
+                                    timeout=90) as r:
+            page = json.load(r)
+        rows += page
+        if len(page) < PAGE:
+            return rows
+
+
+def bounds(geometry, margin=0):
+    pts = [p for poly in geometry["coordinates"] for ring in poly for p in ring]
+    lons, lats = [p[0] for p in pts], [p[1] for p in pts]
+    dy = margin / 111_320
+    dx = dy / math.cos(math.radians(lats[0]))
+    return min(lons) - dx, min(lats) - dy, max(lons) + dx, max(lats) + dy
+
+
+def box_query(field, box):
+    w, s, e, n = box
+    return f"intersects({field},'POLYGON(({w} {s},{e} {s},{e} {n},{w} {n},{w} {s}))')"
+
+
+def download(area_id, boundary):
+    near, wide = bounds(boundary), bounds(boundary, AMENITY_MARGIN)
+    jobs = {
+        "assessments": ("q7d6-ambg", f"neighbourhood_id={area_id}"),
+        "details": ("dkk9-cj3x", f"neighbourhood_id={area_id}",
+                    "account_number,lot_size,year_built"),
+        "roofs": ("jpxi-a9a5", box_query("the_geom", near)),
+        "parks": ("gdd9-eqv9", box_query("geometry_multipolygon", wide)),
+        "bike": ("vd4b-a4iv", box_query("geometry_line", wide)),
+        "stops": ("4vt2-8zrq", box_query("geometry_point", wide)),
+        "playgrounds": ("9nqb-w48x", box_query("geometry_point", wide)),
+        "public_schools": ("996c-239n",),
+        "catholic_schools": ("gfxq-u8uu",),
+    }
+    with ThreadPoolExecutor(5) as pool:
+        running = {name: pool.submit(fetch, *args) for name, args in jobs.items()}
+        return {name: job.result() for name, job in running.items()}
+
+
+# ---------- putting it together ----------
+
+def number(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def amenities(raw, plane, box):
+    def points(rows, lon, lat, name):
+        found = []
+        for r in rows:
+            x, y = number(r.get(lon)), number(r.get(lat))
+            if x and y and box[0] <= x <= box[2] and box[1] <= y <= box[3]:
+                found.append(Shape([[plane.xy((x, y))]],
+                                   info={"name": r.get(name, ""), "at": [x, y]}))
+        return found
+
+    parks = []
+    for r in raw["parks"]:
+        if r.get("status") == "Active" and r.get("geometry_multipolygon"):
+            for s in polygons(r["geometry_multipolygon"], plane):
+                s.info = {"name": r.get("common_name", "")}
+                parks.append(s)
+    bike = [Shape([[plane.xy(p) for p in line]], info={
+                "name": "", "line": [[round(c, 6) for c in p] for p in line]})
+            for r in raw["bike"] if r.get("geometry_line") and not r.get("route_coming_soon")
+            for line in r["geometry_line"]["coordinates"]]
+    return {
+        "transit": points(raw["stops"], "stop_lon", "stop_lat", "stop_name"),
+        "bike": bike,
+        "park": parks,
+        "playground": points(raw["playgrounds"], "longitude", "latitude", "name"),
+        "school": points(raw["public_schools"], "longitude", "latitude", "school_nam")
+        + points(raw["catholic_schools"], "longitude", "latitude", "school_name"),
+    }
+
+
+def build(area_id):
+    found = fetch("xu6q-xcmj", f"neighbourh={area_id}")
+    if not found:
+        sys.exit(f"No neighbourhood with id {area_id} in the 2019 boundaries.")
+    boundary, name = found[0]["the_geom"], found[0]["descriptiv"]
+    raw = download(area_id, boundary)
+    box = bounds(boundary)
+    plane = Plane((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
+    outline = polygons(boundary, plane)
+
+    buildings = []
+    for r in raw["roofs"]:
+        for poly, shape in zip(r["the_geom"]["coordinates"], polygons(r["the_geom"], plane)):
+            x0, y0, x1, y1 = shape.box
+            if not any(o.contains((x0 + x1) / 2, (y0 + y1) / 2) for o in outline):
+                continue
+            shape.info = {"id": len(buildings), "area": ring_area(shape.paths[0]),
+                          "height": round(number(r.get("building_height")) or 0, 1),
+                          "coordinates": [[[round(a, 6), round(b, 6)] for a, b in ring]
+                                          for ring in poly]}
+            buildings.append(shape)
+
+    details = {r["account_number"]: r for r in raw["details"]}
+    at_point = defaultdict(list)
+    for r in raw["assessments"]:
+        if not r.get("longitude"):
+            continue
+        extra = details.get(r["account_number"], {})
+        at_point[float(r["longitude"]), float(r["latitude"])].append({
+            "value": round(float(r["assessed_value"])), "tax_class": r.get("tax_class"),
+            "address": address_of(r),
+            "lot": number(extra.get("lot_size")),
+            "year": int(number(extra.get("year_built")) or 0) or None})
+
+    on_building, loose = defaultdict(list), []
+    for lonlat, accounts in at_point.items():
+        match = match_building(*plane.xy(lonlat), buildings)
+        if match:
+            on_building[match.info["id"]].append((lonlat, accounts))
+        else:
+            loose.append((lonlat, accounts))
+
+    places = amenities(raw, plane, bounds(boundary, AMENITY_MARGIN))
+
+    def describe(groups):
+        info = summarise([a for _, accounts in groups for a in accounts])
+        if not info:
+            return None
+        lon = statistics.mean(p[0] for p, _ in groups)
+        lat = statistics.mean(p[1] for p, _ in groups)
+        for key, shapes in places.items():
+            d, shape = nearest(*plane.xy((lon, lat)), shapes)
+            info[key] = None if d is None else round(d)
+            info[key + "_name"] = shape.info["name"] if shape else ""
+        return info
+
+    features = []
+    for b in buildings:
+        info = describe(on_building[b.info["id"]]) if b.info["id"] in on_building else None
+        features.append({"type": "Feature", "id": len(features) + 1,
+                         "geometry": {"type": "Polygon", "coordinates": b.info["coordinates"]},
+                         "properties": {"height": b.info["height"], **(info or {"kind": "none"})}})
+    markers = []
+    for lonlat, accounts in loose:
+        info = describe([(lonlat, accounts)])
+        if info and info["kind"] == "home":
+            markers.append({"type": "Feature", "id": 100_000 + len(markers),
+                            "geometry": {"type": "Point",
+                                         "coordinates": [round(c, 6) for c in lonlat]},
+                            "properties": info})
+
+    # Draw bike routes only where they pass near the neighbourhood.
+    half_w, half_h = (box[2] - box[0]) / 2 * plane.kx + 300, (box[3] - box[1]) / 2 * plane.ky + 300
+    routes = [s for s in places["bike"] if s.box[0] < half_w and s.box[2] > -half_w
+              and s.box[1] < half_h and s.box[3] > -half_h]
+
+    def collection(items):
+        return {"type": "FeatureCollection", "features": items}
+
+    return {
+        "name": name, "id": area_id, "built": date.today().isoformat(), "bounds": box,
+        "boundary": {"type": "Feature", "properties": {}, "geometry": boundary},
+        "buildings": collection(features), "markers": collection(markers),
+        "places": collection([
+            {"type": "Feature", "properties": {"kind": k, "name": s.info["name"]},
+             "geometry": {"type": "Point", "coordinates": s.info["at"]}}
+            for k in ("transit", "playground", "school") for s in places[k]] + [
+            {"type": "Feature", "properties": {"kind": "bike"},
+             "geometry": {"type": "LineString", "coordinates": s.info["line"]}} for s in routes]),
+    }
+
+
+def main():
+    area = build(int(sys.argv[1]) if len(sys.argv) > 1 else 4461)
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    OUT.write_text(json.dumps(area, separators=(",", ":")), encoding="utf-8")
+    kinds = defaultdict(int)
+    for f in area["buildings"]["features"]:
+        kinds[f["properties"]["kind"]] += 1
+    print(f'{area["name"]}: {dict(kinds)} buildings, {len(area["markers"]["features"])} homes '
+          f'without an outline, {OUT.stat().st_size / 1e6:.1f} MB')
+
+
+if __name__ == "__main__":
+    main()
