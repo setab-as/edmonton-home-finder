@@ -58,7 +58,7 @@ node --test "tests/*.test.mjs"
 - Assessed value is a property tax estimate, not a sale price.
 - Building outlines are from 2019. Newer homes without one appear as dots.
 - Residential accounts under $50,000 are left out. In The Hamptons there are 544, all under $10,000, and they appear to be parking stalls.
-- A condo complex can have all its homes listed at one spot, so only one of its buildings is coloured.
+- The City lists all the homes in a condo complex at one spot. The map shares them across the complex's buildings by using zoning areas: if the only homes in an area are condos, its other buildings are treated as part of the complex.
 - Distances are straight lines, not walking routes.
 
 The basemap is from [OpenFreeMap](https://openfreemap.org) and the typeface, Overpass, loads from Google Fonts, so the page needs an internet connection.

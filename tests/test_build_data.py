@@ -47,6 +47,30 @@ class Matching(unittest.TestCase):
         self.assertIsNone(b.match_building(0, 0, [square(40, 0, 12)]))
 
 
+class CondoComplexes(unittest.TestCase):
+    def setUp(self):
+        self.condo, self.sibling = square(10, 10, 20, id=0), square(50, 10, 20, id=1)
+        self.garage, self.outside = square(80, 10, 5, id=2), square(200, 10, 20, id=3)
+        self.all = [self.condo, self.sibling, self.garage, self.outside]
+        self.zone = square(0, 0, 100)
+
+    def test_empty_buildings_on_the_site_join_the_condo_but_garages_do_not(self):
+        self.assertEqual(b.share_condos(self.all, {0: 40}, [self.zone]), {1: 0})
+
+    def test_a_zone_with_ordinary_houses_is_left_alone(self):
+        house = square(50, 50, 20, id=4)
+        self.assertEqual(b.share_condos([*self.all, house], {0: 40, 4: 1}, [self.zone]), {})
+
+    def test_an_assessed_business_on_the_site_keeps_its_own_details(self):
+        self.assertEqual(b.share_condos(self.all, {0: 40, 1: 0}, [self.zone]), {})
+
+    def test_two_condos_in_one_zone_each_take_their_nearest_buildings(self):
+        other = square(75, 60, 20, id=4)
+        extra = square(50, 60, 20, id=5)
+        got = b.share_condos([*self.all, other, extra], {0: 40, 4: 30}, [self.zone])
+        self.assertEqual(got, {1: 0, 5: 4})
+
+
 class Addresses(unittest.TestCase):
     def test_quadrant_stays_upper_case(self):
         row = {"house_number": "5122", "street_name": "213A STREET NW"}

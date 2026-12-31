@@ -26,6 +26,8 @@ MIN_HOME_VALUE = 50_000
 MIN_HOUSE_AREA = 55
 # How far an assessment point may sit from the outline it belongs to.
 SNAP_METRES = 15
+# A building with at least this many homes is a condo that may share its homes with others.
+MIN_CONDO_HOMES = 3
 # Look this far past the boundary, so homes at the edge still find their nearest stop.
 AMENITY_MARGIN = 2_500
 
@@ -119,6 +121,31 @@ def match_building(x, y, shapes):
     return nearest(x, y, close, SNAP_METRES)[1]
 
 
+def share_condos(buildings, homes, zones):
+    """Which unassessed buildings belong to which condo, as {building id: condo building id}.
+
+    The City lists every home in a complex at one spot, so the other buildings look empty.
+    A zoning area whose only homes are condos is taken to be the complex's own site.
+    `homes` holds the number of homes in each assessed building (0 for a business).
+    """
+    def centre(shape):
+        x0, y0, x1, y1 = shape.box
+        return (x0 + x1) / 2, (y0 + y1) / 2
+
+    shared = {}
+    for zone in zones:
+        inside = [s for s in buildings if zone.contains(*centre(s))]
+        counts = [homes.get(s.info["id"], 0) for s in inside]
+        condos = [s for s, n in zip(inside, counts) if n >= MIN_CONDO_HOMES]
+        if not condos or any(0 < n < MIN_CONDO_HOMES for n in counts):
+            continue
+        for s in inside:
+            if s.info["id"] not in homes and s.info["area"] >= MIN_HOUSE_AREA:
+                owner = min(condos, key=lambda c: math.dist(centre(c), centre(s)))
+                shared[s.info["id"]] = owner.info["id"]
+    return shared
+
+
 def address_of(row):
     street = row.get("street_name", "").title()
     if street[-3:] in (" Nw", " Sw", " Ne", " Se"):
@@ -198,6 +225,7 @@ def download(area_id, boundary):
         "bike": ("vd4b-a4iv", box_query("geometry_line", wide)),
         "stops": ("4vt2-8zrq", box_query("geometry_point", wide)),
         "playgrounds": ("9nqb-w48x", box_query("geometry_point", wide)),
+        "zones": ("fixa-tstc", box_query("geometry_multipolygon", near)),
         "public_schools": ("996c-239n",),
         "catholic_schools": ("gfxq-u8uu",),
     }
@@ -301,12 +329,22 @@ def build(area_id):
             info[key + "_name"] = shape.info["name"] if shape else ""
         return info
 
+    known = {i: info for i, groups in on_building.items() if (info := describe(groups))}
+    zones = [s for r in raw["zones"] if r.get("geometry_multipolygon")
+             for s in polygons(r["geometry_multipolygon"], plane)]
+    shared = share_condos(buildings, {i: info["units"] if info["kind"] == "home" else 0
+                                      for i, info in known.items()}, zones)
+    for owner in set(shared.values()):
+        known[owner]["buildings"] = 1 + sum(o == owner for o in shared.values())
+
     features = []
     for b in buildings:
-        info = describe(on_building[b.info["id"]]) if b.info["id"] in on_building else None
-        features.append({"type": "Feature", "id": len(features) + 1,
+        i = b.info["id"]
+        info = known.get(i) or ({"kind": "part", "of": shared[i] + 1} if i in shared
+                                else {"kind": "none"})
+        features.append({"type": "Feature", "id": i + 1,
                          "geometry": {"type": "Polygon", "coordinates": b.info["coordinates"]},
-                         "properties": {"height": b.info["height"], **(info or {"kind": "none"})}})
+                         "properties": {"height": b.info["height"], **info}})
     markers = []
     for lonlat, accounts in loose:
         info = describe([(lonlat, accounts)])
