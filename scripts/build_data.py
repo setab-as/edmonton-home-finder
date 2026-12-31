@@ -35,17 +35,36 @@ AMENITY_MARGIN = 2_500
 # ---------- geometry (everything in metres on a flat local plane) ----------
 
 class Plane:
+    """Converts longitude and latitude to metres, treating the area as flat.
+
+    That is accurate enough for one neighbourhood, but not for a whole province.
+
+    :param lon: longitude of the centre, which becomes x = 0.
+    :param lat: latitude of the centre, which becomes y = 0.
+    """
+
     def __init__(self, lon, lat):
         self.lon, self.lat = lon, lat
         self.kx = 111_320 * math.cos(math.radians(lat))
         self.ky = 111_320
 
     def xy(self, p):
+        """Convert one point.
+
+        :param p: (longitude, latitude), as numbers or text.
+        :return: (x, y) in metres east and north of the centre.
+        """
         return (float(p[0]) - self.lon) * self.kx, (float(p[1]) - self.lat) * self.ky
 
 
 class Shape:
-    """A point, line or polygon as lists of vertices, with its bounding box."""
+    """A point, line or polygon in metres, with its bounding box in `box`.
+
+    :param paths: lists of (x, y) vertices. A point is one path holding one vertex.
+    :param closed: True for a polygon, so that it has an inside.
+    :param holes: rings cut out of a polygon.
+    :param info: a dict of anything worth remembering about it, such as its name or area.
+    """
 
     def __init__(self, paths, closed=False, holes=(), info=None):
         self.paths, self.closed, self.holes, self.info = paths, closed, holes, info
@@ -54,20 +73,48 @@ class Shape:
         self.box = min(xs), min(ys), max(xs), max(ys)
 
     def box_distance(self, x, y):
+        """Distance to the bounding box: quick, and never more than the true distance.
+
+        :param x: metres east.
+        :param y: metres north.
+        :return: metres, or 0 inside the box.
+        """
         x0, y0, x1, y1 = self.box
         return math.hypot(max(x0 - x, 0, x - x1), max(y0 - y, 0, y - y1))
 
     def contains(self, x, y):
+        """Whether a point is inside the polygon and not in one of its holes.
+
+        :param x: metres east.
+        :param y: metres north.
+        :return: True or False. Always False for points and lines.
+        """
         return (self.closed and any(in_ring(x, y, r) for r in self.paths)
                 and not any(in_ring(x, y, r) for r in self.holes))
 
     def distance(self, x, y):
+        """True distance to the shape.
+
+        :param x: metres east.
+        :param y: metres north.
+        :return: metres to the closest edge, or 0 inside a polygon.
+        """
         if self.contains(x, y):
             return 0.0
         return min(path_distance(x, y, p) for p in (*self.paths, *self.holes))
 
 
 def in_ring(x, y, ring):
+    """Whether a point is inside a ring, by ray casting.
+
+    Imagine a line going right from the point: it crosses the ring an odd number of times
+    if the point is inside.
+
+    :param x: metres east.
+    :param y: metres north.
+    :param ring: list of (x, y) vertices.
+    :return: True or False.
+    """
     inside, j = False, len(ring) - 1
     for i, (xi, yi) in enumerate(ring):
         xj, yj = ring[j]
@@ -78,6 +125,13 @@ def in_ring(x, y, ring):
 
 
 def path_distance(x, y, path):
+    """Distance from a point to the closest spot on a line, not just to its vertices.
+
+    :param x: metres east.
+    :param y: metres north.
+    :param path: list of (x, y) vertices. A single vertex is treated as a point.
+    :return: metres.
+    """
     if len(path) == 1:
         return math.hypot(path[0][0] - x, path[0][1] - y)
     best = math.inf
@@ -90,11 +144,26 @@ def path_distance(x, y, path):
 
 
 def ring_area(ring):
+    """Area inside a ring, by the shoelace formula.
+
+    :param ring: list of (x, y) vertices in metres.
+    :return: square metres.
+    """
     return abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(ring, ring[1:] + ring[:1]))) / 2
 
 
 def nearest(x, y, shapes, limit=math.inf):
-    """(distance, shape) of the closest shape within limit, else (None, None)."""
+    """Find the closest shape to a point.
+
+    It checks shapes in order of bounding box distance, and stops once no remaining box
+    could beat the best so far.
+
+    :param x: metres east.
+    :param y: metres north.
+    :param shapes: list of Shape to search.
+    :param limit: ignore anything further than this many metres.
+    :return: (distance, shape), or (None, None) if nothing is within the limit.
+    """
     best, found = limit, None
     for gap, i in sorted((s.box_distance(x, y), i) for i, s in enumerate(shapes)):
         if gap > best:
@@ -106,7 +175,12 @@ def nearest(x, y, shapes, limit=math.inf):
 
 
 def polygons(geometry, plane):
-    """One Shape per polygon of a MultiPolygon."""
+    """Turn a GeoJSON MultiPolygon into Shapes.
+
+    :param geometry: the MultiPolygon, in longitude and latitude.
+    :param plane: the Plane used to convert it to metres.
+    :return: list with one Shape per polygon, with no `info` yet.
+    """
     return [Shape([[plane.xy(p) for p in poly[0]]], True,
                   [[plane.xy(p) for p in hole] for hole in poly[1:]])
             for poly in geometry["coordinates"]]
@@ -115,20 +189,38 @@ def polygons(geometry, plane):
 # ---------- matching assessments to buildings ----------
 
 def match_building(x, y, shapes):
-    """The outline a home belongs to: the one it is in, else the nearest house-sized one."""
+    """Find the outline a home belongs to: the one it is in, else the nearest house-sized one.
+
+    To match more loosely or strictly, edit SNAP_METRES and MIN_HOUSE_AREA at the top.
+
+    :param x: metres east.
+    :param y: metres north.
+    :param shapes: building Shapes, each with an "area" in its info.
+    :return: the matching Shape, or None if nothing is close enough.
+    """
     close = [s for s in shapes
              if s.info["area"] >= MIN_HOUSE_AREA and s.box_distance(x, y) <= SNAP_METRES]
     return nearest(x, y, close, SNAP_METRES)[1]
 
 
 def share_condos(buildings, homes, zones):
-    """Which unassessed buildings belong to which condo, as {building id: condo building id}.
+    """Work out which unassessed buildings belong to which condo.
 
     The City lists every home in a complex at one spot, so the other buildings look empty.
     A zoning area whose only homes are condos is taken to be the complex's own site.
-    `homes` holds the number of homes in each assessed building (0 for a business).
+    To change what counts as a condo, edit MIN_CONDO_HOMES at the top.
+
+    :param buildings: every building Shape, with "id" and "area" in its info.
+    :param homes: {building id: number of homes} for assessed buildings, 0 for a business.
+    :param zones: zoning area Shapes.
+    :return: {building id: id of the condo building that holds its homes}.
     """
     def centre(shape):
+        """Centre of a shape's bounding box.
+
+        :param shape: any Shape.
+        :return: (x, y) in metres.
+        """
         x0, y0, x1, y1 = shape.box
         return (x0 + x1) / 2, (y0 + y1) / 2
 
@@ -147,6 +239,11 @@ def share_condos(buildings, homes, zones):
 
 
 def address_of(row):
+    """Write an address neatly, such as "5122 213A Street NW".
+
+    :param row: one assessment from the portal.
+    :return: the address, or "" if the row has none.
+    """
     street = row.get("street_name", "").title()
     if street[-3:] in (" Nw", " Sw", " Ne", " Se"):
         street = street[:-2] + street[-2:].upper()
@@ -154,6 +251,11 @@ def address_of(row):
 
 
 def kind_of(accounts):
+    """Decide what sort of building this is. Any residential account makes it a home.
+
+    :param accounts: every account on the building.
+    :return: "home", "rental" or "business".
+    """
     classes = {a["tax_class"] for a in accounts}
     if "Residential" in classes:
         return "home"
@@ -161,7 +263,14 @@ def kind_of(accounts):
 
 
 def summarise(accounts):
-    """What the map says about a building, from every account on it."""
+    """Collect what the map says about a building, from every account on it.
+
+    To show something new in the popup, add it to `out` here, then use it in `details` in
+    site/app.js. Accounts under MIN_HOME_VALUE are left out of homes as parking stalls.
+
+    :param accounts: list of dicts with value, tax_class, address, lot and year.
+    :return: dict of facts, where "value" is the median, or None if only parking is left.
+    """
     kind = kind_of(accounts)
     if kind == "home":
         accounts = [a for a in accounts
@@ -186,6 +295,13 @@ def summarise(accounts):
 # ---------- the portal ----------
 
 def fetch(dataset, where="", select=""):
+    """Download every matching row of one City dataset, a page at a time.
+
+    :param dataset: the id at the end of the dataset's web address, such as "q7d6-ambg".
+    :param where: filter in the portal's query language, or "" for every row.
+    :param select: comma-separated columns to download, or "" for all of them.
+    :return: list of dicts, one per row. Most values arrive as text.
+    """
     rows = []
     while True:
         params = {"$limit": PAGE, "$offset": len(rows), "$order": ":id"}
@@ -202,6 +318,12 @@ def fetch(dataset, where="", select=""):
 
 
 def bounds(geometry, margin=0):
+    """Find the box around a MultiPolygon.
+
+    :param geometry: GeoJSON MultiPolygon in longitude and latitude.
+    :param margin: metres to add on every side.
+    :return: (west, south, east, north) in degrees.
+    """
     pts = [p for poly in geometry["coordinates"] for ring in poly for p in ring]
     lons, lats = [p[0] for p in pts], [p[1] for p in pts]
     dy = margin / 111_320
@@ -210,11 +332,25 @@ def bounds(geometry, margin=0):
 
 
 def box_query(field, box):
+    """Write the filter that asks the portal for rows touching a box.
+
+    :param field: the dataset's geometry column.
+    :param box: (west, south, east, north), as `bounds` returns.
+    :return: text for the `where` of `fetch`.
+    """
     w, s, e, n = box
     return f"intersects({field},'POLYGON(({w} {s},{e} {s},{e} {n},{w} {n},{w} {s}))')"
 
 
 def download(area_id, boundary):
+    """Download all the datasets, five at a time.
+
+    To add a dataset, add a line to `jobs` holding the arguments for `fetch`.
+
+    :param area_id: the City's neighbourhood id.
+    :param boundary: the neighbourhood's MultiPolygon.
+    :return: {job name: list of rows}.
+    """
     near, wide = bounds(boundary), bounds(boundary, AMENITY_MARGIN)
     jobs = {
         "assessments": ("q7d6-ambg", f"neighbourhood_id={area_id}"),
@@ -237,6 +373,11 @@ def download(area_id, boundary):
 # ---------- putting it together ----------
 
 def number(value):
+    """Read a number that may be missing or badly written.
+
+    :param value: usually text from the portal, or None.
+    :return: a float, or None if it is not a number.
+    """
     try:
         return float(value)
     except (TypeError, ValueError):
@@ -244,7 +385,27 @@ def number(value):
 
 
 def amenities(raw, plane, box):
+    """Turn the raw amenity rows into Shapes that distances can be measured to.
+
+    To add a type, such as libraries, add its dataset to `download` and a line to the dict
+    returned here, then add the same key to FACTORS in site/score.js. That gives it a slider
+    and a score. To draw it on the map too, add the key to "places" at the end of `build`, and
+    to the lists of keys in `paint` and `addLayers` in site/app.js.
+
+    :param raw: what `download` returned.
+    :param plane: the Plane used to convert to metres.
+    :param box: ignore points outside this (west, south, east, north).
+    :return: {amenity key: list of Shapes, each with a "name" in its info}.
+    """
     def points(rows, lon, lat, name):
+        """Turn rows that each have one location into Shapes.
+
+        :param rows: rows from the portal.
+        :param lon: name of the longitude column.
+        :param lat: name of the latitude column.
+        :param name: name of the column to show as the label.
+        :return: list of Shapes inside the box. Rows with no location are skipped.
+        """
         found = []
         for r in rows:
             x, y = number(r.get(lon)), number(r.get(lat))
@@ -274,6 +435,11 @@ def amenities(raw, plane, box):
 
 
 def build(area_id):
+    """Do the whole job for one neighbourhood: download, match, measure and assemble.
+
+    :param area_id: the City's neighbourhood id.
+    :return: everything that goes in area.json. Stops the program if the id is unknown.
+    """
     found = fetch("xu6q-xcmj", f"neighbourh={area_id}")
     if not found:
         sys.exit(f"No neighbourhood with id {area_id} in the 2019 boundaries.")
@@ -318,6 +484,11 @@ def build(area_id):
     places = amenities(raw, plane, bounds(boundary, AMENITY_MARGIN))
 
     def describe(groups):
+        """Summarise one building and add its distance to each type of amenity.
+
+        :param groups: list of ((longitude, latitude), accounts) belonging to the building.
+        :return: dict for the map, or None if it holds only parking.
+        """
         info = summarise([a for _, accounts in groups for a in accounts])
         if not info:
             return None
@@ -360,6 +531,11 @@ def build(area_id):
               and s.box[1] < half_h and s.box[3] > -half_h]
 
     def collection(items):
+        """Wrap features in the GeoJSON container that MapLibre expects.
+
+        :param items: list of GeoJSON features.
+        :return: a FeatureCollection.
+        """
         return {"type": "FeatureCollection", "features": items}
 
     return {
@@ -376,6 +552,7 @@ def build(area_id):
 
 
 def main():
+    """Build the neighbourhood named on the command line, save it and print a summary."""
     area = build(int(sys.argv[1]) if len(sys.argv) > 1 else 4461)
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(area, separators=(",", ":")), encoding="utf-8")
