@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { embedUrl, mapsUrl } from '../site/streetview.js';
 
-const home = [-113.67277212345, 53.48545812345]; // longitude first, as in area.json
+const home = [-113.67277212345, 53.48545812345]; // longitude first, as in the data files
 
 test('the viewer opens at the home, latitude first', () => {
   const url = new URL(embedUrl(home));

@@ -23,7 +23,7 @@ export function words(text) {
 /**
  * Lists every address on the map, so that typed ones can be looked up.
  *
- * @param {Object[]} places Homes from area.json. Buildings with several homes list them in `homes`.
+ * @param {Object[]} places Homes from a neighbourhood's data file. Buildings with several homes list them in `homes`.
  * @returns {Map<string, {place: Object, address: string, units: Map<string, number>}>} Entries by plain
  *   address. `units` holds each unit's assessed value, under "" for a home with no unit number.
  */

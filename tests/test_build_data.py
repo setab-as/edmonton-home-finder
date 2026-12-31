@@ -101,5 +101,62 @@ class Summaries(unittest.TestCase):
         self.assertEqual((s["kind"], s["value"]), ("home", 300_000))
 
 
+class Neighbourhoods(unittest.TestCase):
+    def setUp(self):
+        self.plane = b.Plane(-113.5, 53.5)
+        self.outline = [square(-500, -500, 1000)]
+
+    def row(self, lon, lat, **columns):
+        return {"longitude": str(lon), "latitude": str(lat), **columns}
+
+    def test_an_account_with_this_id_is_kept_even_just_outside_the_line(self):
+        self.assertTrue(b.belongs(self.row(-113.4, 53.5, neighbourhood_id="7"), 7, self.plane, self.outline))
+
+    def test_an_account_with_another_id_is_dropped_even_inside(self):
+        self.assertFalse(b.belongs(self.row(-113.5, 53.5, neighbourhood_id="8"), 7, self.plane, self.outline))
+
+    def test_an_account_with_no_id_belongs_where_it_stands(self):
+        self.assertTrue(b.belongs(self.row(-113.5, 53.5), 7, self.plane, self.outline))
+        self.assertFalse(b.belongs(self.row(-113.4, 53.5), 7, self.plane, self.outline))
+        self.assertFalse(b.belongs({}, 7, self.plane, self.outline))
+
+
+class CityIndex(unittest.TestCase):
+    def test_evenly_spreads_across_the_whole_range(self):
+        got = b.evenly(list(range(100)))
+        self.assertEqual(len(got), 20)
+        self.assertLess(got[0], 5)
+        self.assertGreater(got[-1], 94)
+
+    def test_evenly_copes_with_short_and_empty_lists(self):
+        self.assertEqual(b.evenly([7]), [7] * 20)
+        self.assertEqual(b.evenly([]), [])
+
+    def test_evenly_puts_unreachable_last(self):
+        self.assertEqual(b.evenly([None, 3, 1], 3), [1, 3, None])
+
+    def area(self, buildings, markers=()):
+        def features(items):
+            return {"features": [{"properties": p} for p in items]}
+        return {"id": 7, "name": "Test", "bounds": [0, 0, 1, 1],
+                "buildings": features(buildings), "markers": features(markers)}
+
+    def home(self, distance, **facts):
+        return {"kind": "home", "units": 1, **{key: distance for key in b.AMENITIES}, **facts}
+
+    def test_every_home_in_a_condo_counts(self):
+        condo = self.home(100, units=3, value=200, homes=[["a", "1", 100], ["a", "2", 200], ["a", "3", 300]])
+        got = b.summary(self.area([condo, {"kind": "none"}, {"kind": "part", "of": 1}],
+                                  [self.home(900, value=400)]))
+        self.assertEqual((got["id"], got["name"], got["homes"], got["value"]), (7, "Test", 4, 250))
+        self.assertEqual((got["prices"][0], got["prices"][-1]), (100, 400))
+        self.assertEqual(set(got["distances"]), set(b.AMENITIES))
+        self.assertEqual((got["distances"]["park"].count(100), got["distances"]["park"].count(900)), (15, 5))
+
+    def test_an_area_with_no_homes_has_no_value(self):
+        got = b.summary(self.area([{"kind": "business"}]))
+        self.assertEqual((got["homes"], got["value"], got["prices"]), (0, None, []))
+
+
 if __name__ == "__main__":
     unittest.main()

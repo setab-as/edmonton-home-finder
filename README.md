@@ -20,14 +20,16 @@ python -m http.server 8123 --directory site
 
 Then open http://localhost:8123.
 
-## Refresh the data, or try another neighbourhood
+## Refresh the data, or build another neighbourhood
 
 ```
-python scripts/build_data.py          # The Hamptons (id 4461)
-python scripts/build_data.py <id>     # another neighbourhood
+python scripts/build_data.py              # The Hamptons (id 4461)
+python scripts/build_data.py 1090 5570    # any others, by id
 ```
 
-This downloads from [City of Edmonton Open Data](https://data.edmonton.ca) and [OpenStreetMap](https://www.openstreetmap.org/copyright), and replaces `site/data/area.json`. Neighbourhood ids are in the [neighbourhood list](https://data.edmonton.ca/d/3b6m-fezs). Only The Hamptons has been checked so far.
+This downloads from [City of Edmonton Open Data](https://data.edmonton.ca) and [OpenStreetMap](https://www.openstreetmap.org/copyright), and writes one file per neighbourhood in `site/data/areas/`. It then updates `site/data/city.json`, which lists every neighbourhood built so far. Ids are in the [neighbourhood list](https://data.edmonton.ca/d/65fr-66s6).
+
+The Hamptons, Downtown and Windermere are built so far, but only The Hamptons has been checked closely. The map opens The Hamptons. To open another, change `FIRST_AREA` at the top of `site/app.js`.
 
 ## Update the live map
 

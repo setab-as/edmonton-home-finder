@@ -37,6 +37,7 @@ const THEME_STORE = 'edmonton-home-finder:theme'; // index.html reads this too
 const BASEMAP_STORE = 'edmonton-home-finder:basemap';
 const PHONE = matchMedia('(max-width: 760px)'); // the same width as in style.css
 const COVERED = 400; // pixels at the left of the map under the widgets, on wider screens
+const FIRST_AREA = 4461; // the neighbourhood to open with: The Hamptons
 const BUDGET = { min: 100e3, max: 1200e3, step: 50e3 };
 
 /**
@@ -713,7 +714,7 @@ function headline(place) {
 /**
  * Builds the contents of the popup for a building.
  *
- * To add a fact, push a string onto `facts`. It must be a property of the building in area.json,
+ * To add a fact, push a string onto `facts`. It must be a property of the building in its data file,
  * so new facts also need adding to `summarise` in scripts/build_data.py.
  *
  * @param {Object} place A main building or marker, not a condo "part".
@@ -940,13 +941,13 @@ function listen() {
  *
  * To change the opening view, edit `pitch`, `bearing` and `zoom` in the `easeTo` line.
  *
- * @returns {Promise<void>} Fails if area.json cannot be loaded, which shows the message below.
+ * @returns {Promise<void>} Fails if the homes cannot be loaded, which shows the message below.
  */
 async function start() {
   try { state.basemap = known(localStorage.getItem(BASEMAP_STORE)); } catch { /* private windows can refuse */ }
   const [data, style] = await Promise.all([
-    fetch('data/area.json').then((r) => {
-      if (!r.ok) throw new Error(`data/area.json: ${r.status}`);
+    fetch(`data/areas/${FIRST_AREA}.json`).then((r) => {
+      if (!r.ok) throw new Error(`data/areas/${FIRST_AREA}.json: ${r.status}`);
       return r.json();
     }), basemap()]);
   area = data;

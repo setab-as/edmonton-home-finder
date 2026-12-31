@@ -1,11 +1,12 @@
-"""Build the map data for one Edmonton neighbourhood from the City's open data portal.
+"""Build the map data for Edmonton neighbourhoods from the City's open data portal.
 
 Streets and paths, for walking and driving distances, come from OpenStreetMap.
 
-    python scripts/build_data.py            # The Hamptons
-    python scripts/build_data.py 4461       # any neighbourhood id
+    python scripts/build_data.py              # The Hamptons
+    python scripts/build_data.py 1090 5570    # any neighbourhood ids
 
-Needs only the Python standard library. Writes site/data/area.json.
+Needs only the Python standard library. Writes site/data/areas/<id>.json for each one, then
+site/data/city.json, which lists every neighbourhood built so far.
 """
 import json
 import math
@@ -21,8 +22,15 @@ from pathlib import Path
 import routes
 
 PORTAL = "https://data.edmonton.ca/resource/"
-OUT = Path(__file__).resolve().parent.parent / "site" / "data" / "area.json"
+DATA = Path(__file__).resolve().parent.parent / "site" / "data"
 PAGE = 50_000
+
+# What homes are measured to. The same keys as FACTORS in site/score.js.
+AMENITIES = ("transit", "bike", "park", "playground", "school")
+# Every building and dot in the city has its own id: its neighbourhood's id times this, plus a number.
+ID_STEP = 100_000
+# Within a neighbourhood, buildings count up from 1 and dots from here.
+FIRST_DOT = 50_000
 
 # Residential accounts below this are titled parking stalls and storage, not homes.
 MIN_HOME_VALUE = 50_000
@@ -244,6 +252,25 @@ def share_condos(buildings, homes, zones):
     return shared
 
 
+def belongs(row, area_id, plane, outline):
+    """Whether an account is in a neighbourhood.
+
+    The City's own label decides. Some accounts have none, so those go by where they stand.
+
+    :param row: one assessment from the portal.
+    :param area_id: the City's neighbourhood id.
+    :param plane: the Plane used to convert to metres.
+    :param outline: the neighbourhood's Shapes.
+    :return: True or False.
+    """
+    if row.get("neighbourhood_id"):
+        return int(row["neighbourhood_id"]) == area_id
+    if not row.get("longitude"):
+        return False
+    x, y = plane.xy((row["longitude"], row["latitude"]))
+    return any(o.contains(x, y) for o in outline)
+
+
 def address_of(row):
     """Write an address neatly, such as "5122 213A Street NW".
 
@@ -357,11 +384,13 @@ def download(area_id, boundary):
 
     :param area_id: the City's neighbourhood id.
     :param boundary: the neighbourhood's MultiPolygon.
-    :return: {job name: list of rows}.
+    :return: {job name: list of rows}. The assessments include any nearby that have no
+        neighbourhood id, for `belongs` to sort out.
     """
     near, wide = bounds(boundary), bounds(boundary, AMENITY_MARGIN)
     jobs = {
-        "assessments": ("q7d6-ambg", f"neighbourhood_id={area_id}"),
+        "assessments": ("q7d6-ambg", f"neighbourhood_id={area_id} OR (neighbourhood_id IS NULL "
+                                     f"AND {box_query('point_location', near)})"),
         "details": ("dkk9-cj3x", f"neighbourhood_id={area_id}",
                     "account_number,lot_size,year_built"),
         "roofs": ("jpxi-a9a5", box_query("the_geom", near)),
@@ -377,6 +406,19 @@ def download(area_id, boundary):
         running = {name: pool.submit(fetch, *args) for name, args in jobs.items()}
         running["streets"] = pool.submit(routes.download, bounds(boundary, STREET_MARGIN))
         return {name: job.result() for name, job in running.items()}
+
+
+def details_for(numbers):
+    """Download the lot size and year built of particular accounts.
+
+    :param numbers: account numbers, as text.
+    :return: list of rows. Accounts the City has no details for are left out.
+    """
+    rows = []
+    for i in range(0, len(numbers), 200):  # more at once would make the web address too long
+        listed = ",".join(f"'{n}'" for n in numbers[i:i + 200])
+        rows += fetch("dkk9-cj3x", f"account_number in ({listed})", "account_number,lot_size,year_built")
+    return rows
 
 
 # ---------- putting it together ----------
@@ -396,8 +438,8 @@ def number(value):
 def amenities(raw, plane, box):
     """Turn the raw amenity rows into Shapes that distances can be measured to.
 
-    To add a type, such as libraries, add its dataset to `download` and a line to the dict
-    returned here, then add the same key to FACTORS in site/score.js. That gives it a slider
+    To add a type, such as libraries, add its dataset to `download`, a line to the dict returned
+    here and its key to AMENITIES, then add the same key to FACTORS in site/score.js. That gives it a slider
     and a score. To draw it on the map too, add the key to "places" at the end of `build`, and
     to the lists of keys in `paint` and `addLayers` in site/app.js.
 
@@ -447,12 +489,13 @@ def build(area_id):
     """Do the whole job for one neighbourhood: download, match, measure and assemble.
 
     :param area_id: the City's neighbourhood id.
-    :return: everything that goes in area.json. Stops the program if the id is unknown.
+    :return: everything that goes in the neighbourhood's file. Stops the program if the id is unknown.
     """
-    found = fetch("xu6q-xcmj", f"neighbourh={area_id}")
+    found = fetch("65fr-66s6", f"neighbourhood_number={area_id}")
     if not found:
-        sys.exit(f"No neighbourhood with id {area_id} in the 2019 boundaries.")
-    boundary, name = found[0]["the_geom"], found[0]["descriptiv"]
+        sys.exit(f"The City has no neighbourhood with id {area_id}.")
+    boundary, name = found[0]["geometry_multipolygon"], found[0]["descriptive_name"]
+    first = area_id * ID_STEP
     raw = download(area_id, boundary)
     box = bounds(boundary)
     plane = Plane((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
@@ -470,9 +513,11 @@ def build(area_id):
                                           for ring in poly]}
             buildings.append(shape)
 
-    details = {r["account_number"]: r for r in raw["details"]}
+    accounts = [r for r in raw["assessments"] if belongs(r, area_id, plane, outline)]
+    unlabelled = [r["account_number"] for r in accounts if not r.get("neighbourhood_id")]
+    details = {r["account_number"]: r for r in raw["details"] + details_for(unlabelled)}
     at_point = defaultdict(list)
-    for r in raw["assessments"]:
+    for r in accounts:
         if not r.get("longitude"):
             continue
         extra = details.get(r["account_number"], {})
@@ -530,15 +575,15 @@ def build(area_id):
     features = []
     for b in buildings:
         i = b.info["id"]
-        info = known.get(i) or ({"kind": "part", "of": shared[i] + 1} if i in shared
+        info = known.get(i) or ({"kind": "part", "of": first + shared[i] + 1} if i in shared
                                 else {"kind": "none"})
-        features.append({"type": "Feature", "id": i + 1,
+        features.append({"type": "Feature", "id": first + i + 1,
                          "geometry": {"type": "Polygon", "coordinates": b.info["coordinates"]},
                          "properties": {"height": b.info["height"], **info}})
     markers = []
     for lonlat, info in alone:
         if info["kind"] == "home":
-            markers.append({"type": "Feature", "id": 100_000 + len(markers),
+            markers.append({"type": "Feature", "id": first + FIRST_DOT + len(markers),
                             "geometry": {"type": "Point",
                                          "coordinates": [round(c, 6) for c in lonlat]},
                             "properties": info})
@@ -569,16 +614,69 @@ def build(area_id):
     }
 
 
+# ---------- the list of neighbourhoods ----------
+
+def evenly(values, count=20):
+    """Pick evenly spaced values from a list, to stand in for all of them.
+
+    :param values: numbers in any order. None means "cannot be reached" and sorts last.
+    :param count: how many to pick.
+    :return: that many values in rising order, repeated if there are too few. Empty if there are none.
+    """
+    ordered = sorted(values, key=lambda v: math.inf if v is None else v)
+    return [ordered[int((i + 0.5) * len(ordered) / count)] for i in range(count)] if ordered else []
+
+
+def summary(area):
+    """Describe a neighbourhood in a few numbers, so the page can compare them all without their homes.
+
+    Distances are kept as they are, not scored, because the scoring limits live in site/score.js.
+
+    :param area: what `build` returned.
+    :return: one entry of the "areas" in city.json. Every home in a condo counts.
+    """
+    prices, distances = [], {key: [] for key in AMENITIES}
+    for f in area["buildings"]["features"] + area["markers"]["features"]:
+        place = f["properties"]
+        if place["kind"] != "home":
+            continue
+        prices += [value for _, _, value in place["homes"]] if "homes" in place else [place["value"]]
+        for key in AMENITIES:
+            distances[key] += [place[key]] * place["units"]
+    return {"id": area["id"], "name": area["name"], "homes": len(prices),
+            "value": round(statistics.median(prices)) if prices else None, "bounds": area["bounds"],
+            "prices": evenly(prices), "distances": {key: evenly(d) for key, d in distances.items()}}
+
+
+def save(path, content):
+    """Write a data file, as small as JSON gets.
+
+    :param path: where to put it. Missing folders are made.
+    :param content: anything JSON can hold.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(content, separators=(",", ":")), encoding="utf-8")
+
+
+def write_city():
+    """Rebuild city.json from every neighbourhood's file, in order of name."""
+    areas = [json.loads(p.read_text(encoding="utf-8")) for p in (DATA / "areas").glob("*.json")]
+    save(DATA / "city.json", {"built": max(a["built"] for a in areas),
+                              "areas": sorted(map(summary, areas), key=lambda a: a["name"])})
+
+
 def main():
-    """Build the neighbourhood named on the command line, save it and print a summary."""
-    area = build(int(sys.argv[1]) if len(sys.argv) > 1 else 4461)
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(json.dumps(area, separators=(",", ":")), encoding="utf-8")
-    kinds = defaultdict(int)
-    for f in area["buildings"]["features"]:
-        kinds[f["properties"]["kind"]] += 1
-    print(f'{area["name"]}: {dict(kinds)} buildings, {len(area["markers"]["features"])} homes '
-          f'without an outline, {OUT.stat().st_size / 1e6:.1f} MB')
+    """Build the neighbourhoods named on the command line, save them and print a summary of each."""
+    for area_id in [int(a) for a in sys.argv[1:]] or [4461]:
+        area = build(area_id)
+        path = DATA / "areas" / f"{area_id}.json"
+        save(path, area)
+        kinds = defaultdict(int)
+        for f in area["buildings"]["features"]:
+            kinds[f["properties"]["kind"]] += 1
+        print(f'{area["name"]}: {dict(kinds)} buildings, {len(area["markers"]["features"])} homes '
+              f'without an outline, {path.stat().st_size / 1e6:.1f} MB', flush=True)
+    write_city()
 
 
 if __name__ == "__main__":
