@@ -1,12 +1,12 @@
 // How well a home fits what someone cares about. No map or page code in here.
 
-// Straight-line metres: full marks up to `full`, falling evenly to nothing at `none`.
+// Metres on foot: full marks up to `full`, falling evenly to nothing at `none`.
 export const FACTORS = [
-  { key: 'transit', label: 'Bus stops', one: 'Bus stop', full: 100, none: 500 },
-  { key: 'bike', label: 'Bike routes', one: 'Bike route', full: 50, none: 400 },
-  { key: 'park', label: 'Parks', one: 'Park', full: 100, none: 600 },
-  { key: 'playground', label: 'Playgrounds', one: 'Playground', full: 150, none: 1000 },
-  { key: 'school', label: 'Schools', one: 'School', full: 250, none: 1200 },
+  { key: 'transit', label: 'Bus stops', one: 'Bus stop', full: 150, none: 800 },
+  { key: 'bike', label: 'Bike routes', one: 'Bike route', full: 100, none: 700 },
+  { key: 'park', label: 'Parks', one: 'Park', full: 150, none: 1000 },
+  { key: 'playground', label: 'Playgrounds', one: 'Playground', full: 250, none: 1600 },
+  { key: 'school', label: 'Schools', one: 'School', full: 400, none: 1900 },
 ];
 
 /**
@@ -14,7 +14,7 @@ export const FACTORS = [
  *
  * To change how far is "too far", edit `full` and `none` in FACTORS, not this function.
  *
- * @param {?number} metres Distance to the nearest amenity, or null if there is none.
+ * @param {?number} metres Walking distance to the nearest amenity, or null if there is none.
  * @param {{full: number, none: number}} factor One entry of FACTORS.
  * @returns {number} 1 at `full` metres or closer, 0 at `none` or further, a straight line between.
  */

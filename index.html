@@ -11,6 +11,13 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap">
 <link rel="stylesheet" href="vendor/maplibre/maplibre-gl.css">
 <link rel="stylesheet" href="style.css">
+<script>
+  // Runs before anything is drawn, so that the page never flashes the wrong colours.
+  let theme;
+  try { theme = localStorage.getItem('edmonton-home-finder:theme'); } catch { /* private windows can refuse */ }
+  document.documentElement.dataset.theme = theme
+    ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+</script>
 </head>
 <body>
 <main id="map" aria-label="3D map of homes"></main>
@@ -21,11 +28,27 @@
     <p id="intro"></p>
   </header>
 
-  <section aria-labelledby="budget-title">
-    <div class="row">
-      <h2 id="budget-title">Budget</h2>
-      <output id="budget-range"></output>
+  <section class="colours" aria-label="Colour homes by">
+    <div class="switch" role="radiogroup" aria-label="Colour homes by">
+      <label><input type="radio" name="mode" value="value" checked><span>Assessed value</span></label>
+      <label><input type="radio" name="mode" value="match"><span>Match</span></label>
     </div>
+    <div id="legend"></div>
+  </section>
+
+  <nav class="rail" aria-label="Map tools">
+    <button type="button" data-card="budget" aria-controls="budget-card" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11V4a1 1 0 0 1 1-1h7l10 10-8 8z"/><circle cx="7.5" cy="7.5" r="1.4"/></svg>Budget</button>
+    <button type="button" data-card="nearby" aria-controls="nearby-card" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6.2 7-11.5a7 7 0 0 0-14 0C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>Nearby</button>
+    <button type="button" data-card="best" aria-controls="best-card" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.8 6.3.8-4.6 4.3 1.2 6.3-5.6-3.1-5.6 3.1 1.2-6.3L3 9.6l6.3-.8z"/></svg>Matches</button>
+    <button type="button" data-card="saved" aria-controls="saved-card" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg>Saved</button>
+    <button type="button" data-card="about" aria-controls="about-card" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.4v.2"/></svg>About</button>
+  </nav>
+
+  <!-- One card shows at a time beside the map. On phones they all show, stacked under it. -->
+  <div class="cards">
+  <section class="card" id="budget-card" aria-labelledby="budget-title">
+    <h2 id="budget-title">Budget</h2>
+    <output id="budget-range"></output>
     <div class="budget">
       <div id="histogram" aria-hidden="true"></div>
       <input id="budget-low" type="range" aria-label="Lowest assessed value">
@@ -34,21 +57,13 @@
     <p id="budget-count" class="note" role="status"></p>
   </section>
 
-  <section aria-labelledby="nearby-title">
+  <section class="card" id="nearby-card" aria-labelledby="nearby-title">
     <h2 id="nearby-title">What do you want close by?</h2>
     <div id="factors"></div>
+    <button type="button" id="see-matches" class="wide" hidden>See closest matches</button>
   </section>
 
-  <section aria-labelledby="colour-title">
-    <h2 id="colour-title">Colour homes by</h2>
-    <div class="switch" role="radiogroup" aria-labelledby="colour-title">
-      <label><input type="radio" name="mode" value="value" checked><span>Assessed value</span></label>
-      <label><input type="radio" name="mode" value="match"><span>Match</span></label>
-    </div>
-    <div id="legend"></div>
-  </section>
-
-  <section aria-labelledby="shortlist-title" id="shortlist-section">
+  <section class="card" id="saved-card" aria-labelledby="shortlist-title">
     <h2 id="shortlist-title">Homes you’re considering</h2>
     <p id="shortlist-empty" class="note">Found a listing you like? Add it to see how it measures up.</p>
     <ul id="shortlist"></ul>
@@ -73,17 +88,21 @@
     </details>
   </section>
 
-  <section aria-labelledby="best-title">
+  <section class="card" id="best-card" aria-labelledby="best-title">
     <h2 id="best-title">Closest matches</h2>
-    <p id="best-empty" class="note">Move a slider above to rank the homes in your budget.</p>
+    <p id="best-empty" class="note"></p>
     <ol id="best"></ol>
+    <button type="button" id="see-nearby" class="wide">Choose what’s close by</button>
   </section>
 
-  <footer>
+  <section class="card" id="about-card" aria-labelledby="about-title">
+    <h2 id="about-title">About this map</h2>
     <p>Assessed value is the City’s estimate for property tax. It is not an asking or sale price.</p>
-    <p>Distances are straight lines, not walking routes. Building shapes are from 2019.</p>
+    <p>Distances follow streets and paths, and homes are scored on the walk. They are estimates, so check a route that matters to you.</p>
+    <p>Building shapes are from 2019.</p>
     <p id="source"></p>
-  </footer>
+  </section>
+  </div>
 </aside>
 
 <dialog id="street" aria-labelledby="street-title" closedby="any">
