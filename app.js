@@ -47,7 +47,11 @@ const painted = new globalThis.Map();
 
 // ---------- colouring ----------
 
-function colourOf(place) {
+// Every building in a condo complex shows the homes listed at its main building.
+const wholeOf = (place) => (place?.kind === 'part' ? byId.get(place.of) : place);
+
+function colourOf(building) {
+  const place = wholeOf(building);
   if (place.id === state.picked) return PICKED;
   if (place.kind === 'none') return OUT;
   if (place.kind !== 'home') return OTHER;
@@ -216,12 +220,13 @@ function details(place) {
   const box = el('div', { className: 'home' });
   if (place.kind === 'none') {
     box.append(el('h3', { textContent: headline(place) }), el('p', {
-      textContent: 'It may be a garage, or part of a condo complex where the City lists every home at one spot.' }));
+      textContent: 'It may be a garage, a school, or part of a property the City lists at another spot.' }));
     return box;
   }
   const more = place.addresses > 1 ? ` and ${plural(place.addresses - 1, 'other address')}`.replace('addresss', 'addresses') : '';
   const facts = [];
-  if (place.kind === 'home' && place.units > 1) facts.push(plural(place.units, 'home'), `typically ${money(place.value)}`);
+  if (place.kind === 'home' && place.units > 1) facts.push(plural(place.units, 'home')
+    + (place.buildings ? ` in ${place.buildings} buildings` : ''), `typically ${money(place.value)}`);
   if (place.kind === 'rental') facts.push('Rental building');
   if (place.kind === 'business') facts.push('Business property');
   if (place.year) facts.push(`built ${place.year}`);
@@ -243,11 +248,12 @@ function details(place) {
   return box;
 }
 
-function pick(place, fly = false) {
+function pick(building, fly = false) {
+  const place = wholeOf(building);
   popup?.remove();
   state.picked = place.id;
   popup = new Popup({ maxWidth: '18rem', offset: 12 })
-    .setLngLat(place.at).setDOMContent(details(place)).addTo(map);
+    .setLngLat(building.at).setDOMContent(details(place)).addTo(map);
   const mine = popup;
   popup.on('close', () => { if (popup === mine) { state.picked = null; popup = null; paint(); } });
   if (fly) map.flyTo({ center: place.at, zoom: 17, pitch: 55 });
@@ -321,7 +327,7 @@ function listen() {
   if (!matchMedia('(hover: hover)').matches) return;
   const tip = new Popup({ closeButton: false, closeOnClick: false, className: 'tip', offset: 14 });
   map.on('mousemove', (e) => {
-    const place = under(e);
+    const place = wholeOf(under(e));
     map.getCanvas().style.cursor = place ? 'pointer' : '';
     if (!place || place.kind === 'none' || place.id === state.picked) return tip.remove();
     tip.setLngLat(e.lngLat).setText(`${place.address}: ${headline(place)}`).addTo(map);
