@@ -1,5 +1,6 @@
-import { Map, NavigationControl, Popup } from './vendor/maplibre/maplibre-gl.mjs';
-import { FACTORS, homesInBudget, matchScore, rank, step } from './score.js';
+import { Map, Marker, NavigationControl, Popup } from './vendor/maplibre/maplibre-gl.mjs';
+import { FACTORS, closeness, homesInBudget, matchScore, rank, step } from './score.js';
+import { betterThan, buildIndex, find, gap, needsUnit, parseLink, parsePrice, suggest } from './shortlist.js';
 
 const BASEMAP = 'https://tiles.openfreemap.org/styles/positron';
 const VALUE = {
@@ -17,6 +18,7 @@ const OTHER = '#aebbc2';
 const PICKED = '#f0a500';
 const PLACE = '#1f7fc4';
 const IMPORTANCE = ['Ignore', 'Nice to have', 'Important', 'Essential'];
+const STORE = 'edmonton-home-finder:shortlist';
 const BUDGET = { min: 100e3, max: 1200e3, step: 50e3 };
 
 /**
@@ -74,6 +76,7 @@ const state = {
   budget: [BUDGET.min, BUDGET.max],
   weights: Object.fromEntries(FACTORS.map((f) => [f.key, 0])),
   picked: null,
+  saved: [], // { address, unit, asking, link }
 };
 
 /**
@@ -93,7 +96,7 @@ const budget = () => [state.budget[0] === BUDGET.min ? 0 : state.budget[0],
  */
 const anyWeight = () => Object.values(state.weights).some(Boolean);
 
-let map, area, homes = [], places = [], popup;
+let map, area, index, homes = [], places = [], pins = [], popup;
 const byId = new globalThis.Map();
 const painted = new globalThis.Map();
 
@@ -220,6 +223,241 @@ function drawBest() {
   }));
 }
 
+// ---------- homes you're considering ----------
+
+/**
+ * Reads the saved homes from this browser into `state.saved`.
+ *
+ * Anything unreadable is treated as an empty list, so a damaged entry cannot break the page.
+ */
+function loadSaved() {
+  try {
+    const list = JSON.parse(localStorage.getItem(STORE) ?? '[]');
+    state.saved = Array.isArray(list) ? list.filter((s) => typeof s?.address === 'string') : [];
+  } catch { state.saved = []; }
+}
+
+/**
+ * Replaces the saved homes, on the page and in this browser. Nothing is sent anywhere.
+ *
+ * It does not redraw. Call `drawShortlist` and `drawPins` afterwards.
+ *
+ * @param {{address: string, unit: string, asking: ?number, link: string}[]} list The new list.
+ * @returns {boolean} False if the browser refused to store it, as some private windows do.
+ */
+function save(list) {
+  state.saved = list;
+  try {
+    localStorage.setItem(STORE, JSON.stringify(list));
+    return true;
+  } catch { return false; } // private windows can refuse; the list still works until the page closes
+}
+
+/**
+ * Whether two saved entries are the same home, so that adding it again replaces it.
+ *
+ * @param {{address: string, unit: string}} a A saved home.
+ * @param {{address: string, unit: string}} b Another saved home.
+ * @returns {boolean} True when both the address and the unit match.
+ */
+const sameHome = (a, b) => a.address === b.address && a.unit === b.unit;
+/**
+ * Writes a saved home's name, such as "321, 1520 Hammond Gate NW".
+ *
+ * @param {{address: string, unit: string}} s A saved home.
+ * @returns {string} The address, with the unit number first if it has one.
+ */
+const nameOf = (s) => (s.unit ? `${s.unit}, ${s.address}` : s.address);
+
+/**
+ * Writes the sentence comparing a home's asking price with its assessment.
+ *
+ * Without a unit number, a condo is compared with the typical value in its building.
+ *
+ * @param {{unit: string, asking: ?number}} saved A saved home.
+ * @param {{place: Object, units: Map<string, number>}} entry Its entry in `index`.
+ * @returns {string} One or two sentences. With no asking price, only the assessment.
+ */
+function valueLine(saved, entry) {
+  const own = entry.units.get(saved.unit);
+  const assessed = own ?? entry.place.value;
+  const what = own ? `Assessed at ${money(assessed)}` : `Homes here are typically assessed at ${money(assessed)}`;
+  if (!saved.asking) return `${what}.`;
+  const percent = gap(saved.asking, assessed);
+  const side = percent ? `${Math.abs(percent)}% ${percent > 0 ? 'above' : 'below'} that` : 'about the same';
+  return `Asking ${money(saved.asking)}. ${what}, so the price is ${side}.`;
+}
+
+/**
+ * Redraws the list of homes you're considering, best match first.
+ *
+ * To show something new about each home, add it to `card` here.
+ */
+function drawShortlist() {
+  const scored = anyWeight() ? homes.map((h) => [matchScore(h, state.weights), h.units]) : [];
+  const cards = state.saved.map((saved) => {
+    const entry = find(index, saved.address)?.entry;
+    return { saved, entry, score: entry ? matchScore(entry.place, state.weights) : null };
+  }).sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
+
+  $('shortlist-empty').hidden = cards.length > 0;
+  $('shortlist').replaceChildren(...cards.map(({ saved, entry, score }) => {
+    const card = el('li', { className: 'saved' });
+    const name = el('button', { type: 'button', textContent: nameOf(saved) });
+    if (entry) name.onclick = () => pick(entry.place, true);
+    const top = el('div', { className: 'row' }, name);
+    if (score != null) top.append(el('span', { className: 'score num' }, `${Math.round(score)}`, el('small', { textContent: ' / 100' })));
+    card.append(top);
+    if (!entry) card.append(el('p', { className: 'note', textContent: 'This address is no longer on the map.' }));
+    else {
+      card.append(el('p', { textContent: valueLine(saved, entry) }));
+      if (score == null) card.append(el('p', { className: 'note', textContent: 'Move a slider above to score it.' }));
+      else {
+        card.append(el('div', { className: 'measures' }, ...FACTORS.filter((f) => state.weights[f.key]).map((f) => {
+          const fill = el('b');
+          fill.style.width = `${100 * closeness(entry.place[f.key], f)}%`;
+          const distance = entry.place[f.key];
+          return el('div', { className: 'measure' }, el('span', { textContent: f.label }), el('i', {}, fill),
+            el('span', { className: 'num', textContent: distance == null ? 'None' : metres(distance) }));
+        })), el('p', { textContent: `Beats ${betterThan(score, scored)}% of homes in ${area.name}.` }));
+      }
+    }
+    const actions = el('div', { className: 'actions' });
+    const link = parseLink(saved.link ?? '');
+    if (link) actions.append(el('a', { href: link, target: '_blank', rel: 'noopener noreferrer', textContent: 'View listing' }));
+    const edit = el('button', { type: 'button', textContent: 'Edit', ariaLabel: `Edit ${nameOf(saved)}` });
+    edit.onclick = () => openForm(saved);
+    const remove = el('button', { type: 'button', textContent: 'Remove', ariaLabel: `Remove ${nameOf(saved)}` });
+    remove.onclick = () => { save(state.saved.filter((s) => s !== saved)); drawShortlist(); drawPins(); drawPopup(); };
+    actions.append(edit, remove);
+    card.append(actions);
+    return card;
+  }));
+}
+
+/**
+ * Replaces the price labels on the map with one for each saved home.
+ *
+ * Does nothing until the map exists. Only needed when `state.saved` changes, not on every slider move.
+ */
+function drawPins() {
+  if (!map) return;
+  for (const pin of pins) pin.remove();
+  pins = state.saved.flatMap((saved) => {
+    const place = find(index, saved.address)?.entry.place;
+    if (!place) return [];
+    const label = saved.asking ? `$${Math.round(saved.asking / 1000).toLocaleString('en-CA')}K` : 'Saved';
+    const element = el('button', { type: 'button', className: 'pin num', textContent: label, ariaLabel: `${nameOf(saved)}, ${label}` });
+    element.onclick = (event) => { event.stopPropagation(); pick(place, true); };
+    return [new Marker({ element, anchor: 'bottom', offset: [0, -14] }).setLngLat(place.at).addTo(map)];
+  });
+}
+
+/**
+ * Shows the unit number box only when the typed address has more than one home.
+ *
+ * A unit typed as part of the address, such as "321-1520 Hammond Gate", is copied into the box.
+ */
+function showUnitField() {
+  const hit = find(index, $('add-address').value);
+  $('add-unit-row').hidden = !(hit && needsUnit(hit.entry));
+  if (hit?.unit && !$('add-unit').value) $('add-unit').value = hit.unit;
+}
+
+/**
+ * Shows a problem under the form and moves to the box that caused it.
+ *
+ * @param {?string} field Id of the box to mark, or null to clear every mark.
+ * @param {string} message What to fix, or "" to hide the message.
+ */
+function complain(field, message) {
+  for (const id of ['add-address', 'add-unit', 'add-asking', 'add-link']) $(id).setAttribute('aria-invalid', id === field);
+  $('add-error').textContent = message;
+  if (field) $(field).focus();
+}
+
+let editing = null; // the saved home being edited, or null when adding
+
+/**
+ * Opens the form, filled in with whatever is already known.
+ *
+ * @param {{address?: string, unit?: string, asking?: ?number, link?: string}} home An entry of
+ *   `state.saved` to edit it, or any other object to add a new home.
+ */
+function openForm(home = {}) {
+  const { address = '', unit = '', asking = null, link = '' } = home;
+  editing = state.saved.includes(home) ? home : null;
+  $('add-submit').textContent = editing ? 'Save changes' : 'Add home';
+  $('add-address').value = address;
+  $('add-unit').value = unit;
+  $('add-asking').value = asking ? money(asking) : '';
+  $('add-link').value = link;
+  complain(null, '');
+  showUnitField();
+  $('add').open = true;
+  $('add').scrollIntoView({ block: 'center' });
+  $(!address ? 'add-address' : $('add-unit-row').hidden || unit ? 'add-asking' : 'add-unit').focus({ preventScroll: true });
+}
+
+/**
+ * Checks the form, then saves the home and shows it on the map.
+ *
+ * The first problem found is explained under the form and nothing is saved.
+ *
+ * @param {SubmitEvent} event The form's submit event.
+ */
+function submitHome(event) {
+  event.preventDefault();
+  const typed = $('add-address').value.trim();
+  if (!typed) return complain('add-address', 'Enter the address of the home.');
+  const hit = find(index, typed);
+  if (!hit) return complain('add-address', `That address isn’t on this map. It covers ${area.name} only, so check the number and street.`);
+  const { entry } = hit;
+  const unit = needsUnit(entry) ? $('add-unit').value.trim().toLowerCase().replace(/^#/, '') || hit.unit : '';
+  if (unit && !entry.units.has(unit)) {
+    $('add-unit-row').hidden = false;
+    return complain('add-unit', `There’s no unit ${unit} at ${entry.address}. Check the number, or leave it blank to use the building’s typical value.`);
+  }
+  const asking = parsePrice($('add-asking').value);
+  if (Number.isNaN(asking)) return complain('add-asking', 'Enter the price as a number, such as 479,900.');
+  const link = parseLink($('add-link').value);
+  if (link == null) return complain('add-link', 'Enter a web address that starts with https://, or leave this blank.');
+
+  const home = { address: entry.address, unit, asking, link };
+  const kept = save([...state.saved.filter((s) => s !== editing && !sameHome(s, home)), home]);
+  editing = null;
+  $('add-submit').textContent = 'Add home';
+  $('add-form').reset();
+  $('add-unit-row').hidden = true;
+  $('add').open = false;
+  complain(null, '');
+  if (!kept) {
+    $('add').open = true;
+    $('add-error').textContent = 'Added, but this browser won’t save it. It will be gone when you close the page.';
+  }
+  drawShortlist();
+  drawPins();
+  pick(entry.place, true);
+}
+
+/**
+ * Connects the "Add a home" form once at startup: suggestions, the unit box and saving.
+ */
+function buildForm() {
+  $('add-form').onsubmit = submitHome;
+  $('add-address').oninput = () => {
+    $('address-list').replaceChildren(...suggest(index, $('add-address').value).map((a) => el('option', { value: a })));
+    showUnitField();
+  };
+  $('add-link').onchange = () => {
+    // Some listing links spell out the address; use it if so.
+    const hit = $('add-address').value ? null : find(index, $('add-link').value);
+    if (!hit) return;
+    $('add-address').value = hit.entry.address;
+    showUnitField();
+  };
+}
+
 /**
  * Redraws the panel and the map from `state`. Call this after changing `state`.
  */
@@ -227,7 +465,9 @@ function refresh() {
   document.querySelector(`[name=mode][value=${state.mode}]`).checked = true;
   drawBudget();
   drawLegend();
+  drawShortlist();
   drawBest();
+  drawPopup();
   paint();
 }
 
@@ -364,8 +604,25 @@ function details(place) {
       return el('tr', {}, name,
         el('td', { className: 'num', textContent: place[key] == null ? 'None nearby' : metres(place[key]) }));
     })));
+    const addresses = [...new Set((place.homes ?? [[place.address]]).map(([address]) => address))];
+    // With many addresses in one complex, leave the choice to the form.
+    for (const address of addresses.length > 3 ? [''] : addresses) {
+      const known = state.saved.some((s) => s.address === address);
+      const label = known && place.units === 1 ? 'Edit this home'
+        : addresses.length > 1 && address ? `Consider ${address}` : 'Consider this home';
+      const button = el('button', { type: 'button', textContent: label });
+      button.onclick = () => openForm(state.saved.find((s) => s.address === address && place.units === 1) ?? { address });
+      box.append(button);
+    }
   }
   return box;
+}
+
+/**
+ * Refills the open popup, so that it keeps up with the sliders and the saved homes.
+ */
+function drawPopup() {
+  if (popup) popup.setDOMContent(details(byId.get(state.picked)));
 }
 
 /**
@@ -384,7 +641,8 @@ function pick(building, fly = false) {
     .setLngLat(building.at).setDOMContent(details(place)).addTo(map);
   const mine = popup;
   popup.on('close', () => { if (popup === mine) { state.picked = null; popup = null; paint(); } });
-  if (fly) map.flyTo({ center: place.at, zoom: 17, pitch: 55 });
+  // Aim below the middle, which leaves room for the popup above the building.
+  if (fly) map.flyTo({ center: place.at, zoom: 17, pitch: 55, offset: [0, map.getContainer().clientHeight * 0.35] });
   paint();
 }
 
@@ -510,13 +768,17 @@ async function start() {
   for (const source of ['buildings', 'markers']) {
     for (const f of area[source].features) {
       const place = { ...f.properties, id: f.id, source, at: middle(f.geometry) };
+      if (place.kind === 'home') place.prices = place.homes ? place.homes.map(([, , value]) => value) : [place.value];
       places.push(place);
       byId.set(place.id, place);
-      delete f.properties.prices; // the map itself never needs these
+      delete f.properties.homes; // the map itself never needs these
     }
   }
   homes = places.filter((p) => p.kind === 'home');
+  index = buildIndex(homes);
+  loadSaved();
   buildPanel();
+  buildForm();
   refresh();
 
   const [w, s, e, n] = area.bounds;
@@ -527,6 +789,7 @@ async function start() {
     addLayers();
     listen();
     paint();
+    drawPins();
     // Arrive looking straight down, then tilt to reveal the third dimension.
     map.easeTo({ pitch: 55, bearing: -25, zoom: map.getZoom() + 0.25, duration: 2200 });
   });

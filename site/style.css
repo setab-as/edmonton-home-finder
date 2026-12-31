@@ -76,6 +76,39 @@ output, .num { font-variant-numeric: tabular-nums; }
 }
 #best button:hover strong { text-decoration: underline; }
 #best small { grid-column: 1 / -1; color: var(--ink-soft); font-size: .875rem; }
+#shortlist { margin: 0; padding: 0; list-style: none; }
+.saved { padding: .75rem 0 .7rem; border-bottom: 1px solid var(--line); }
+.saved .row button { padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.saved .row button:hover { text-decoration: underline; }
+.saved .score { font-size: 1.25rem; font-weight: 800; white-space: nowrap; }
+.saved .score small { font-size: .875rem; font-weight: 400; color: var(--ink-soft); }
+.saved p { margin: .15rem 0 0; font-size: .875rem; }
+.measure { display: grid; grid-template-columns: 6.5rem 1fr 3.25rem; gap: .75rem; align-items: center; font-size: .875rem; }
+.measure i { height: .5rem; border-radius: .25rem; background: var(--line); overflow: hidden; }
+.measure b { display: block; height: 100%; border-radius: inherit; background: var(--spruce); }
+.measure span:last-child { text-align: right; color: var(--ink-soft); }
+.measures { margin: .4rem 0; }
+.actions { display: flex; gap: 1rem; margin-top: .4rem; font-size: .875rem; }
+.actions button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+
+#add { margin-top: .75rem; }
+#add summary { width: max-content; cursor: pointer; font-weight: 600; }
+#add label { display: block; margin-top: .75rem; font-size: .875rem; font-weight: 600; }
+#add label span { font-weight: 400; color: var(--ink-soft); }
+#add input { width: 100%; margin-top: .2rem; padding: .5rem .6rem .4rem; border: 1px solid #7b8d97; border-radius: .25rem; font: inherit; color: inherit; background: var(--snow); }
+#add [aria-invalid=true] { border-color: #b3261e; border-width: 2px; }
+#add-error { color: #b3261e; font-size: .875rem; }
+#add-error:empty { display: none; }
+#add-form > button, .home > button {
+  margin-top: .75rem; padding: .5rem .9rem .4rem; border: 0; border-radius: .375rem;
+  background: var(--ink); color: var(--snow); font: inherit; font-weight: 600; cursor: pointer;
+}
+.home > button { display: block; width: 100%; font-size: .875rem; }
+.home > button + button { margin-top: .4rem; }
+.pin {
+  padding: .3rem .5rem .2rem; border: 2px solid var(--snow); border-radius: .375rem; background: var(--ink); color: var(--snow);
+  font: 600 .875rem/1.1 Overpass, "Segoe UI", system-ui, sans-serif; cursor: pointer; box-shadow: 0 1px 4px rgb(27 42 51 / .45);
+}
 footer { margin-top: 2rem; padding-top: .5rem; border-top: 1px solid var(--line); }
 a { color: inherit; }
 
@@ -95,4 +128,7 @@ a { color: inherit; }
   body { display: block; }
   #map { position: sticky; top: 0; z-index: 1; height: 52vh; }
   .panel { overflow: visible; padding: 1.25rem 1rem; }
+  /* A shorter popup, so that all of it fits in the smaller map. */
+  .home th small { display: none; }
+  .home th, .home td { padding-block: .1rem; }
 }

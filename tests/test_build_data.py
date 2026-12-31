@@ -11,8 +11,9 @@ def square(x, y, size, **info):
     return b.Shape([ring], True, info={"area": size * size, **info})
 
 
-def account(value, tax_class="Residential", address="1 Test St", year=2005, lot=400):
-    return {"value": value, "tax_class": tax_class, "address": address, "year": year, "lot": lot}
+def account(value, tax_class="Residential", address="1 Test St", year=2005, lot=400, unit=""):
+    return {"value": value, "tax_class": tax_class, "address": address, "year": year, "lot": lot,
+            "unit": unit}
 
 
 class Geometry(unittest.TestCase):
@@ -81,6 +82,11 @@ class Summaries(unittest.TestCase):
     def test_parking_stalls_do_not_drag_down_the_median(self):
         s = b.summarise([account(300_000), account(320_000), account(5_000), account(5_000)])
         self.assertEqual((s["value"], s["units"], s["low"]), (310_000, 2, 300_000))
+
+    def test_each_home_in_a_shared_building_keeps_its_own_value(self):
+        s = b.summarise([account(320_000, unit="2"), account(300_000, unit="1"), account(5_000)])
+        self.assertEqual(s["homes"], [["1 Test St", "1", 300_000], ["1 Test St", "2", 320_000]])
+        self.assertNotIn("homes", b.summarise([account(300_000)]))
 
     def test_a_point_with_only_parking_is_dropped(self):
         self.assertIsNone(b.summarise([account(5_000)]))

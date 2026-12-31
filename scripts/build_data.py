@@ -268,8 +268,9 @@ def summarise(accounts):
     To show something new in the popup, add it to `out` here, then use it in `details` in
     site/app.js. Accounts under MIN_HOME_VALUE are left out of homes as parking stalls.
 
-    :param accounts: list of dicts with value, tax_class, address, lot and year.
-    :return: dict of facts, where "value" is the median, or None if only parking is left.
+    :param accounts: list of dicts with value, tax_class, address, unit, lot and year.
+    :return: dict of facts, where "value" is the median, or None if only parking is left. With
+        several homes, "homes" lists each one as [address, unit, value].
     """
     kind = kind_of(accounts)
     if kind == "home":
@@ -283,10 +284,11 @@ def summarise(accounts):
     out = {"kind": kind, "units": len(accounts), "address": addresses[0] if addresses else "",
            "addresses": len(addresses), "year": round(statistics.median(years)) if years else None}
     if kind == "home":
-        out |= {"value": round(statistics.median(values)), "low": min(values), "high": max(values),
-                "prices": sorted(values)}
+        out |= {"value": round(statistics.median(values)), "low": min(values), "high": max(values)}
         if len(accounts) == 1:
             out["lot"] = accounts[0]["lot"]
+        else:
+            out["homes"] = sorted([a["address"], a["unit"], a["value"]] for a in accounts)
     else:
         out["total"] = sum(values)
     return out
@@ -469,7 +471,7 @@ def build(area_id):
         extra = details.get(r["account_number"], {})
         at_point[float(r["longitude"]), float(r["latitude"])].append({
             "value": round(float(r["assessed_value"])), "tax_class": r.get("tax_class"),
-            "address": address_of(r),
+            "address": address_of(r), "unit": r.get("suite", "").lower(),
             "lot": number(extra.get("lot_size")),
             "year": int(number(extra.get("year_built")) or 0) or None})
 

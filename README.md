@@ -2,6 +2,8 @@
 
 A 3D map of assessed home values in Edmonton that also ranks homes by what you want close by: bus stops, bike routes, parks, playgrounds and schools. It covers one neighbourhood so far, The Hamptons.
 
+Found a listing you like? Add its address and asking price to see how it scores on what matters to you, and how the price compares with the City's assessment. Your list is saved in your browser and never sent anywhere.
+
 **Live map:** https://setab-as.github.io/edmonton-home-finder/
 
 ## Run it
@@ -46,6 +48,7 @@ node --test "tests/*.test.mjs"
 |---|---|
 | `scripts/build_data.py` | Downloads the data, matches assessments to buildings, measures distances |
 | `site/score.js` | Match scores and ranking. The distance limits are at the top |
+| `site/shortlist.js` | Finds a home from a typed address or link, and compares prices |
 | `site/app.js` | The map and the side panel |
 | `site/vendor/maplibre` | MapLibre GL JS 6.23.1, unmodified |
 
@@ -55,7 +58,8 @@ node --test "tests/*.test.mjs"
 
 ## Know the limits
 
-- Assessed value is a property tax estimate, not a sale price.
+- Assessed value is a property tax estimate, not a sale price. It can lag the market, so an asking price above or below it is not proof of a bad or good deal.
+- Listings are never fetched. You add each home yourself, and nothing checks whether it is still for sale.
 - Building outlines are from 2019. Newer homes without one appear as dots.
 - Residential accounts under $50,000 are left out. In The Hamptons there are 544, all under $10,000, and they appear to be parking stalls.
 - The City lists all the homes in a condo complex at one spot. The map shares them across the complex's buildings by using zoning areas: if the only homes in an area are condos, its other buildings are treated as part of the complex.
