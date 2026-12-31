@@ -37,8 +37,6 @@ const THEME_STORE = 'edmonton-home-finder:theme'; // index.html reads this too
 const BASEMAP_STORE = 'edmonton-home-finder:basemap';
 const PHONE = matchMedia('(max-width: 760px)'); // the same width as in style.css
 const COVERED = 400; // pixels at the left of the map under the widgets, on wider screens
-// How solid homes are over photos, from 0 to 1. From afar their colours matter most, and up close the roofs do.
-const SEE_THROUGH = ['interpolate', ['linear'], ['zoom'], 15, 0.85, 17.5, 0.35];
 const BUDGET = { min: 100e3, max: 1200e3, step: 50e3 };
 
 /**
@@ -645,7 +643,7 @@ async function setTheme(name) {
   state.theme = document.documentElement.dataset.theme = name;
   try { localStorage.setItem(THEME_STORE, name); } catch { /* it still works until the page closes */ }
   refresh();
-  // The other maps look the same in both themes, so there is nothing to download.
+  // Streets looks the same in both themes, so there is nothing to download.
   if (state.basemap === 'plain') await swapBasemap();
 }
 
@@ -890,8 +888,7 @@ function addLayers() {
     layout: { visibility: 'none' }, paint: { 'line-color': placeColour, 'line-width': 3 } }, firstLabel);
   map.addLayer({ id: 'buildings', type: 'fill-extrusion', source: 'buildings', paint: {
     'fill-extrusion-color': colour, 'fill-extrusion-height': ['max', ['get', 'height'], 2],
-    'fill-extrusion-vertical-gradient': true,
-    'fill-extrusion-opacity': BASEMAPS[state.basemap].photos ? SEE_THROUGH : 1 } }, firstLabel);
+    'fill-extrusion-vertical-gradient': true } }, firstLabel);
   map.addLayer({ id: 'markers', type: 'circle', source: 'markers', paint: {
     'circle-color': colour, 'circle-radius': 6, 'circle-stroke-color': halo, 'circle-stroke-width': 2 } });
 

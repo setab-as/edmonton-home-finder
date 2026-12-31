@@ -5,23 +5,15 @@ const STYLES = 'https://tiles.openfreemap.org/styles/';
 /**
  * The choices in the map menu, in order. `style` names an OpenFreeMap style for each theme.
  *
- * To add one, add an entry here. Nothing else is needed unless it has photos.
+ * To add one, add an entry here. Nothing else is needed.
  */
 export const BASEMAPS = {
   plain: { label: 'Plain', style: { light: 'positron', dark: 'dark' } },
   streets: { label: 'Streets', style: { light: 'liberty', dark: 'liberty' }, palette: 'light' },
-  // Only the names are used from this style. The photos replace the rest of it.
-  satellite: { label: 'Satellite', style: { light: 'positron', dark: 'positron' }, palette: 'dark', photos: true },
-};
-
-const PHOTOS = {
-  type: 'raster', tileSize: 256, maxzoom: 20,
-  tiles: ['https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
-  attribution: 'Powered by <a href="https://www.esri.com">Esri</a>: Esri, Vantor, Earthstar Geographics, and the GIS User Community',
 };
 
 /**
- * Checks a saved choice, which may be missing or out of date.
+ * Checks a saved choice, which may be missing or no longer offered.
  *
  * @param {?string} name What the browser had saved.
  * @returns {string} A key of BASEMAPS.
@@ -47,7 +39,7 @@ export const styleUrl = (name, theme) => STYLES + BASEMAPS[name].style[theme];
 export const paletteFor = (name, theme) => BASEMAPS[name].palette ?? theme;
 
 /**
- * Prepares a downloaded style: drops its buildings, since we draw ours, then recolours it or adds photos.
+ * Prepares a downloaded style: drops its buildings, since we draw ours, then recolours the plain map.
  *
  * @param {Object} style A MapLibre style. It is changed in place.
  * @param {string} name A key of BASEMAPS.
@@ -56,17 +48,7 @@ export const paletteFor = (name, theme) => BASEMAPS[name].palette ?? theme;
  */
 export function dress(style, name, colours) {
   style.layers = style.layers.filter((l) => !/^building(-3d)?$/.test(l.id));
-  if (BASEMAPS[name].photos) {
-    const names = style.layers.filter((l) => l.type === 'symbol');
-    for (const { layout, paint } of names) {
-      // Road shields bring their own background, so their text stays as it is.
-      if (paint && !layout?.['icon-image']) {
-        Object.assign(paint, { 'text-color': '#ffffff', 'text-halo-color': '#131c21', 'text-halo-width': 1.5 });
-      }
-    }
-    style.sources.photos = PHOTOS;
-    style.layers = [{ id: 'photos', type: 'raster', source: 'photos' }, ...names];
-  } else if (name === 'plain' && colours) recolour(style.layers, colours);
+  if (name === 'plain' && colours) recolour(style.layers, colours);
   return style;
 }
 
