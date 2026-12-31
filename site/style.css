@@ -214,10 +214,6 @@ a { color: inherit; }
 #street-view { flex: 1; min-height: 0; margin-top: .4rem; background: var(--frost); }
 #street-view iframe { display: block; width: 100%; height: 100%; border: 0; }
 
-/* Long map credits wrap instead of running under the widgets. */
-@media (min-width: 761px) {
-  .maplibregl-ctrl-bottom-right { max-width: calc(100% - 25rem); }
-}
 @media (max-width: 760px) {
   html, body { height: auto; }
   #map { position: sticky; top: 0; z-index: 1; height: 52vh; }

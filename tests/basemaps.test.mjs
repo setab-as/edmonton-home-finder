@@ -20,17 +20,15 @@ const style = () => ({
 const ids = (s) => s.layers.map((l) => l.id);
 
 test('only a basemap we offer is accepted, and anything else becomes plain', () => {
-  assert.deepEqual(Object.keys(BASEMAPS), ['plain', 'streets', 'satellite']);
-  assert.equal(known('satellite'), 'satellite');
-  for (const bad of [null, undefined, '', 'google', 'toString']) assert.equal(known(bad), 'plain');
+  assert.deepEqual(Object.keys(BASEMAPS), ['plain', 'streets']);
+  assert.equal(known('streets'), 'streets');
+  for (const bad of [null, undefined, '', 'satellite', 'toString']) assert.equal(known(bad), 'plain');
 });
 
 test('dark mode only changes the plain map', () => {
   assert.notEqual(styleUrl('plain', 'light'), styleUrl('plain', 'dark'));
-  for (const name of ['streets', 'satellite']) {
-    assert.equal(styleUrl(name, 'light'), styleUrl(name, 'dark'));
-    assert.equal(paletteFor(name, 'light'), paletteFor(name, 'dark'));
-  }
+  assert.equal(styleUrl('streets', 'light'), styleUrl('streets', 'dark'));
+  assert.equal(paletteFor('streets', 'dark'), 'light');
   assert.equal(paletteFor('plain', 'dark'), 'dark');
   assert.equal(paletteFor('plain', 'light'), 'light');
 });
@@ -45,14 +43,4 @@ test('the plain map is recoloured only when colours are given', () => {
   assert.equal(dress(style(), 'plain').layers[0].paint['background-color'], '#fff');
   assert.equal(dress(style(), 'plain', NIGHT).layers[0].paint['background-color'], NIGHT.ground);
   assert.equal(dress(style(), 'streets', NIGHT).layers[0].paint['background-color'], '#fff');
-});
-
-test('satellite is photos with names on top, and credits Esri', () => {
-  const made = dress(style(), 'satellite');
-  assert.deepEqual(ids(made), ['photos', 'highway-name-minor', 'road_shield_us']);
-  assert.match(made.sources.photos.tiles[0], /\{z\}\/\{y\}\/\{x\}$/); // Esri puts the row before the column
-  assert.match(made.sources.photos.attribution, /Esri/);
-  assert.ok(made.sources.openmaptiles);
-  assert.equal(made.layers[1].paint['text-color'], '#ffffff');
-  assert.equal(made.layers[2].paint['text-color'], '#333'); // a road shield brings its own background
 });

@@ -1,22 +1,23 @@
 # Basemaps
 
-**Why:** recognise the area, and see what is really around a home.
+**Why:** recognise the area around a home.
 
-**Approved:** 2026-12-31.
+**Approved:** 2026-12-31. Satellite was part of the first design, and was dropped the same day.
 
 ## What it does
 
-- A layers button above the dark mode button opens a small menu: Plain, Streets or Satellite.
-- **Plain** is the original grey map, and the only one that dark mode changes. **Streets** has coloured roads and parks. **Satellite** is aerial photos with street names.
+- A layers button above the dark mode button opens a small menu: Plain or Streets.
+- **Plain** is the original grey map, and the only one that dark mode changes. **Streets** has coloured roads and parks.
 - The map starts on Plain, and the browser remembers the choice.
-- Homes are partly see-through on Satellite, so the roofs show underneath. They are nearly solid from afar, where the value colours would otherwise wash out, and clear as you zoom in.
 - Switching keeps the budget, matches, pins and open popup.
-- Esri is credited on the map and in the README.
 
 ## Approaches
 
-1. **OpenFreeMap streets and Esri photos (chosen).** No key or cost. Esri's terms for using the photos without an account are not confirmed, so check them before Satellite goes live.
-2. Google's own map tiles. They need billing and a key that anyone could read on the public page.
+1. **OpenFreeMap's street style (chosen).** Free, with no key, and from the service we already use.
+2. Google's own map tiles. They cannot be used without a key and billing turned on.
 3. Replace Plain with Streets. Simplest, but its colours compete with the value colours.
 
-The City's own aerial photos were ruled out: its server refuses requests from other websites, and the tiled set is from 2020.
+## Why there is no satellite map
+
+- Esri's photos are the best found, but need an account and a key that expires within a year.
+- The City's own photos cannot be used: its server refuses requests from other websites, and the tiled set is from 2020.
