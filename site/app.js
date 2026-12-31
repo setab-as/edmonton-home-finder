@@ -1065,8 +1065,10 @@ function addLayers() {
   map.addLayer({ id: 'buildings', type: 'fill-extrusion', source: 'buildings', paint: {
     'fill-extrusion-color': colour, 'fill-extrusion-height': ['max', ['get', 'height'], 2],
     'fill-extrusion-vertical-gradient': true } }, firstLabel);
+  // Dots stand in for houses, so they shrink along with them.
+  const shrink = (far, near) => ['interpolate', ['linear'], ['zoom'], 12, far, 16, near];
   map.addLayer({ id: 'markers', type: 'circle', source: 'markers', paint: {
-    'circle-color': colour, 'circle-radius': 6, 'circle-stroke-color': halo, 'circle-stroke-width': 2 } });
+    'circle-color': colour, 'circle-radius': shrink(1.5, 6), 'circle-stroke-color': halo, 'circle-stroke-width': shrink(0, 2) } });
 
   for (const key of ['transit', 'playground', 'school']) {
     const filter = ['==', ['get', 'kind'], key];

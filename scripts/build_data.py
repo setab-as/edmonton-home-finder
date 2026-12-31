@@ -8,10 +8,12 @@ Streets and paths, for walking and driving distances, come from OpenStreetMap.
 Needs only the Python standard library. Writes site/data/areas/<id>.json for each one, then
 site/data/city.json, which lists every neighbourhood built so far.
 """
+import http.client
 import json
 import math
 import statistics
 import sys
+import time
 import urllib.parse
 import urllib.request
 from collections import defaultdict
@@ -27,6 +29,15 @@ PAGE = 50_000
 
 # What homes are measured to. The same keys as FACTORS in site/score.js.
 AMENITIES = ("transit", "bike", "park", "playground", "school")
+# Datasets that neighbourhoods share: the City's dataset id, and the column holding each row's shape.
+SHARED = {
+    "parks": ("gdd9-eqv9", "geometry_multipolygon"),
+    "bike": ("vd4b-a4iv", "geometry_line"),
+    "stops": ("4vt2-8zrq", "geometry_point"),
+    "playgrounds": ("9nqb-w48x", "geometry_point"),
+    "public_schools": ("996c-239n", None),
+    "catholic_schools": ("gfxq-u8uu", None),
+}
 # Every building and dot in the city has its own id: its neighbourhood's id times this, plus a number.
 ID_STEP = 100_000
 # Within a neighbourhood, buildings count up from 1 and dots from here.
@@ -329,24 +340,34 @@ def summarise(accounts):
 
 # ---------- the portal ----------
 
-def fetch(dataset, where="", select=""):
+def fetch(dataset, where="", select="", group=""):
     """Download every matching row of one City dataset, a page at a time.
 
     :param dataset: the id at the end of the dataset's web address, such as "q7d6-ambg".
     :param where: filter in the portal's query language, or "" for every row.
     :param select: comma-separated columns to download, or "" for all of them.
-    :return: list of dicts, one per row. Most values arrive as text.
+    :param group: a column to group rows by, for counting, or "" for no grouping.
+    :return: list of dicts, one per row. Most values arrive as text. Each page is tried three times.
     """
     rows = []
     while True:
-        params = {"$limit": PAGE, "$offset": len(rows), "$order": ":id"}
+        params = {"$limit": PAGE, "$offset": len(rows), "$order": group or ":id"}
         if where:
             params["$where"] = where
         if select:
             params["$select"] = select
-        with urllib.request.urlopen(f"{PORTAL}{dataset}.json?{urllib.parse.urlencode(params)}",
-                                    timeout=90) as r:
-            page = json.load(r)
+        if group:
+            params["$group"] = group
+        for wait in (3, 15, None):
+            try:
+                with urllib.request.urlopen(f"{PORTAL}{dataset}.json?{urllib.parse.urlencode(params)}",
+                                            timeout=90) as r:
+                    page = json.load(r)
+                break
+            except (OSError, http.client.HTTPException):
+                if wait is None:
+                    raise
+                time.sleep(wait)
         rows += page
         if len(page) < PAGE:
             return rows
@@ -377,13 +398,16 @@ def box_query(field, box):
     return f"intersects({field},'POLYGON(({w} {s},{e} {s},{e} {n},{w} {n},{w} {s}))')"
 
 
-def download(area_id, boundary):
+def download(area_id, boundary, city=None):
     """Download all the datasets and the streets, five at a time.
 
-    To add a dataset, add a line to `jobs` holding the arguments for `fetch`.
+    To add a dataset, add it to SHARED at the top. If it only matters inside the neighbourhood, add a
+    line to `jobs` instead, holding the arguments for `fetch`.
 
     :param area_id: the City's neighbourhood id.
     :param boundary: the neighbourhood's MultiPolygon.
+    :param city: a City from build_city.py to read the shared datasets and streets from, or None to
+        download them.
     :return: {job name: list of rows}. The assessments include any nearby that have no
         neighbourhood id, for `belongs` to sort out.
     """
@@ -394,18 +418,20 @@ def download(area_id, boundary):
         "details": ("dkk9-cj3x", f"neighbourhood_id={area_id}",
                     "account_number,lot_size,year_built"),
         "roofs": ("jpxi-a9a5", box_query("the_geom", near)),
-        "parks": ("gdd9-eqv9", box_query("geometry_multipolygon", wide)),
-        "bike": ("vd4b-a4iv", box_query("geometry_line", wide)),
-        "stops": ("4vt2-8zrq", box_query("geometry_point", wide)),
-        "playgrounds": ("9nqb-w48x", box_query("geometry_point", wide)),
         "zones": ("fixa-tstc", box_query("geometry_multipolygon", near)),
-        "public_schools": ("996c-239n",),
-        "catholic_schools": ("gfxq-u8uu",),
     }
+    if not city:
+        jobs |= {name: (dataset, box_query(column, wide) if column else "")
+                 for name, (dataset, column) in SHARED.items()}
     with ThreadPoolExecutor(5) as pool:
         running = {name: pool.submit(fetch, *args) for name, args in jobs.items()}
-        running["streets"] = pool.submit(routes.download, bounds(boundary, STREET_MARGIN))
-        return {name: job.result() for name, job in running.items()}
+        if not city:
+            running["streets"] = pool.submit(routes.download, bounds(boundary, STREET_MARGIN))
+        found = {name: job.result() for name, job in running.items()}
+    if city:
+        found |= {name: city.rows(name, wide) for name in SHARED}
+        found["streets"] = city.rows("streets", bounds(boundary, STREET_MARGIN))
+    return found
 
 
 def details_for(numbers):
@@ -438,7 +464,7 @@ def number(value):
 def amenities(raw, plane, box):
     """Turn the raw amenity rows into Shapes that distances can be measured to.
 
-    To add a type, such as libraries, add its dataset to `download`, a line to the dict returned
+    To add a type, such as libraries, add its dataset to SHARED, a line to the dict returned
     here and its key to AMENITIES, then add the same key to FACTORS in site/score.js. That gives it a slider
     and a score. To draw it on the map too, add the key to "places" at the end of `build`, and
     to the lists of keys in `paint` and `addLayers` in site/app.js.
@@ -485,10 +511,11 @@ def amenities(raw, plane, box):
     }
 
 
-def build(area_id):
+def build(area_id, city=None):
     """Do the whole job for one neighbourhood: download, match, measure and assemble.
 
     :param area_id: the City's neighbourhood id.
+    :param city: passed on to `download`.
     :return: everything that goes in the neighbourhood's file. Stops the program if the id is unknown.
     """
     found = fetch("65fr-66s6", f"neighbourhood_number={area_id}")
@@ -496,7 +523,7 @@ def build(area_id):
         sys.exit(f"The City has no neighbourhood with id {area_id}.")
     boundary, name = found[0]["geometry_multipolygon"], found[0]["descriptive_name"]
     first = area_id * ID_STEP
-    raw = download(area_id, boundary)
+    raw = download(area_id, boundary, city)
     box = bounds(boundary)
     plane = Plane((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
     outline = polygons(boundary, plane)
@@ -648,28 +675,44 @@ def summary(area):
             "prices": evenly(prices), "distances": {key: evenly(d) for key, d in distances.items()}}
 
 
+def area_file(area_id):
+    """Where a neighbourhood's data is kept.
+
+    :param area_id: the City's neighbourhood id.
+    :return: a Path, whether or not the file exists.
+    """
+    return DATA / "areas" / f"{area_id}.json"
+
+
 def save(path, content):
     """Write a data file, as small as JSON gets.
+
+    It is written beside the old one and then swapped in, so stopping part way never leaves half a file.
 
     :param path: where to put it. Missing folders are made.
     :param content: anything JSON can hold.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(content, separators=(",", ":")), encoding="utf-8")
+    part = path.with_suffix(".part")
+    part.write_text(json.dumps(content, separators=(",", ":")), encoding="utf-8")
+    part.replace(path)
 
 
 def write_city():
     """Rebuild city.json from every neighbourhood's file, in order of name."""
-    areas = [json.loads(p.read_text(encoding="utf-8")) for p in (DATA / "areas").glob("*.json")]
-    save(DATA / "city.json", {"built": max(a["built"] for a in areas),
-                              "areas": sorted(map(summary, areas), key=lambda a: a["name"])})
+    entries, built = [], ""
+    for path in (DATA / "areas").glob("*.json"):  # one at a time, as together they are very large
+        area = json.loads(path.read_text(encoding="utf-8"))
+        entries.append(summary(area))
+        built = max(built, area["built"])
+    save(DATA / "city.json", {"built": built, "areas": sorted(entries, key=lambda a: a["name"])})
 
 
 def main():
     """Build the neighbourhoods named on the command line, save them and print a summary of each."""
     for area_id in [int(a) for a in sys.argv[1:]] or [4461]:
         area = build(area_id)
-        path = DATA / "areas" / f"{area_id}.json"
+        path = area_file(area_id)
         save(path, area)
         kinds = defaultdict(int)
         for f in area["buildings"]["features"]:
