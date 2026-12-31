@@ -19,11 +19,50 @@ const PLACE = '#1f7fc4';
 const IMPORTANCE = ['Ignore', 'Nice to have', 'Important', 'Essential'];
 const BUDGET = { min: 100e3, max: 1200e3, step: 50e3 };
 
+/**
+ * Shorthand for finding an element of index.html by its id.
+ *
+ * @param {string} id The id, without a "#".
+ * @returns {?HTMLElement} The element, or null if the page has none with that id.
+ */
 const $ = (id) => document.getElementById(id);
+
+/**
+ * Formats a price, such as 496500 as "$496,500".
+ *
+ * @param {number} n Dollars.
+ * @returns {string} Rounded to the dollar, with thousands separators.
+ */
 const money = (n) => '$' + Math.round(n).toLocaleString('en-CA');
+
+/**
+ * Formats a distance, such as 204 as "200 m" or 1240 as "1.2 km".
+ *
+ * @param {number} n Metres.
+ * @returns {string} Nearest 10 m under a kilometre, otherwise kilometres to one decimal.
+ */
 const metres = (n) => (n < 1000 ? `${Math.round(n / 10) * 10} m` : `${(n / 1000).toFixed(1)} km`);
+
+/**
+ * Writes a count with its word, such as "1 home" or "3 homes".
+ *
+ * It only adds an "s", so a word like "address" comes out wrong (see `details`).
+ *
+ * @param {number} n How many.
+ * @param {string} word The singular word.
+ * @returns {string} The count and the word together.
+ */
 const plural = (n, word) => `${n.toLocaleString('en-CA')} ${word}${n === 1 ? '' : 's'}`;
 
+/**
+ * Creates a page element in one line, with its properties and contents.
+ *
+ * @example el('p', { className: 'note', textContent: 'Hello' })
+ * @param {string} tag HTML tag name.
+ * @param {Object} props Properties to set on the element.
+ * @param {...(Node|string)} children What to put inside it, in order.
+ * @returns {HTMLElement} The element, not yet on the page.
+ */
 function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
   node.append(...children);
@@ -36,9 +75,22 @@ const state = {
   weights: Object.fromEntries(FACTORS.map((f) => [f.key, 0])),
   picked: null,
 };
-// The top of the budget scale means "no upper limit".
+
+/**
+ * The budget as real price limits.
+ *
+ * The two ends of the slider mean "no limit", so they become 0 and Infinity.
+ *
+ * @returns {[number, number]} Lowest and highest price.
+ */
 const budget = () => [state.budget[0] === BUDGET.min ? 0 : state.budget[0],
   state.budget[1] === BUDGET.max ? Infinity : state.budget[1]];
+
+/**
+ * Whether any "close by" slider is above Ignore.
+ *
+ * @returns {boolean} True when there is something to score homes on.
+ */
 const anyWeight = () => Object.values(state.weights).some(Boolean);
 
 let map, area, homes = [], places = [], popup;
@@ -47,9 +99,23 @@ const painted = new globalThis.Map();
 
 // ---------- colouring ----------
 
-// Every building in a condo complex shows the homes listed at its main building.
+/**
+ * Swaps an extra condo building for the main building that holds the complex's homes.
+ *
+ * @param {Object|undefined} place Any entry of `places`, or undefined.
+ * @returns {Object|undefined} The main building for a "part", otherwise `place` unchanged.
+ */
 const wholeOf = (place) => (place?.kind === 'part' ? byId.get(place.of) : place);
 
+/**
+ * Decides the colour of one building. The first rule that applies wins.
+ *
+ * To change the colours or price bands, edit VALUE and MATCH at the top of this file. To add a
+ * rule, such as highlighting new homes, add an `if` here in the order it should win.
+ *
+ * @param {Object} building An entry of `places`.
+ * @returns {string} A CSS hex colour.
+ */
 function colourOf(building) {
   const place = wholeOf(building);
   if (place.id === state.picked) return PICKED;
@@ -61,6 +127,12 @@ function colourOf(building) {
   return score == null ? OUT : MATCH.colours[step(score, MATCH.edges)];
 }
 
+/**
+ * Updates the map to match `state`: building colours, and which amenities are shown.
+ *
+ * Only buildings whose colour changed are sent to MapLibre, which keeps dragging smooth. Does
+ * nothing until the map layers exist.
+ */
 function paint() {
   if (!map?.getSource('buildings')) return;
   for (const place of places) {
@@ -79,6 +151,9 @@ function paint() {
 
 // ---------- panel ----------
 
+/**
+ * Redraws the budget section: the price range, the count of homes and the bar colours.
+ */
 function drawBudget() {
   const [low, high] = state.budget;
   const top = high === BUDGET.max;
@@ -99,6 +174,11 @@ function drawBudget() {
   }
 }
 
+/**
+ * Redraws the colour key for the current mode, plus any amenities drawn on the map.
+ *
+ * To reword an entry, edit `labels` in VALUE or MATCH, or the `rows` list here.
+ */
 function drawLegend() {
   const scale = state.mode === 'value' ? VALUE : MATCH;
   const ramp = el('div', { className: 'ramp' }, ...scale.colours.map((colour, i) => {
@@ -117,6 +197,11 @@ function drawLegend() {
   $('legend').replaceChildren(ramp, ...keys);
 }
 
+/**
+ * Redraws the "Closest matches" list, or a hint when there is nothing to list.
+ *
+ * To show more or fewer matches, change the 6 in `.slice(0, 6)`.
+ */
 function drawBest() {
   const ready = anyWeight();
   const limits = budget();
@@ -135,6 +220,9 @@ function drawBest() {
   }));
 }
 
+/**
+ * Redraws the panel and the map from `state`. Call this after changing `state`.
+ */
 function refresh() {
   document.querySelector(`[name=mode][value=${state.mode}]`).checked = true;
   drawBudget();
@@ -143,14 +231,25 @@ function refresh() {
   paint();
 }
 
-// Dragging fires faster than the screen redraws; do the work once per frame.
 let queued = false;
+
+/**
+ * Calls `refresh` once on the next screen redraw, however many times it is asked.
+ *
+ * Use this for sliders, and `refresh` for single clicks.
+ */
 function refreshSoon() {
   if (queued) return;
   queued = true;
   requestAnimationFrame(() => { queued = false; refresh(); });
 }
 
+/**
+ * Fills in the side panel once at startup: titles, histogram, sliders and their handlers.
+ *
+ * Needs `area` and `homes` to be loaded. The slider range comes from BUDGET, and the "close by"
+ * sliders come from FACTORS in score.js.
+ */
 function buildPanel() {
   $('area-name').textContent = area.name;
   document.title = `Edmonton home finder: ${area.name}`;
@@ -177,6 +276,12 @@ function buildPanel() {
   for (const input of [low, high]) Object.assign(input, BUDGET);
   low.value = BUDGET.min;
   high.value = BUDGET.max;
+  /**
+   * Makes the handler for one budget slider.
+   *
+   * @param {HTMLInputElement} input Either `low` or `high`.
+   * @returns {function(): void} Runs on each movement: stops the handles crossing, then saves the budget.
+   */
   const moved = (input) => () => {
     // Handles stop one step apart instead of crossing.
     if (input === low) low.value = Math.min(low.value, high.value - BUDGET.step);
@@ -209,6 +314,12 @@ function buildPanel() {
 
 // ---------- details ----------
 
+/**
+ * Writes the price line used in the popup and the hover label.
+ *
+ * @param {Object} place A main building or marker, not a condo "part".
+ * @returns {string} One price, a range for several homes, or a total for rentals and businesses.
+ */
 function headline(place) {
   if (place.kind === 'none') return 'No assessment on this building';
   if (place.kind !== 'home') return `${money(place.total)} in total`;
@@ -216,6 +327,15 @@ function headline(place) {
   return place.low === place.high ? `${money(place.low)} each` : `${money(place.low)} to ${money(place.high)}`;
 }
 
+/**
+ * Builds the contents of the popup for a building.
+ *
+ * To add a fact, push a string onto `facts`. It must be a property of the building in area.json,
+ * so new facts also need adding to `summarise` in scripts/build_data.py.
+ *
+ * @param {Object} place A main building or marker, not a condo "part".
+ * @returns {HTMLElement} The popup contents, not yet on the page.
+ */
 function details(place) {
   const box = el('div', { className: 'home' });
   if (place.kind === 'none') {
@@ -248,6 +368,14 @@ function details(place) {
   return box;
 }
 
+/**
+ * Selects a building: highlights it, opens its popup and optionally moves the map to it.
+ *
+ * To change how close the map flies in, edit `zoom` and `pitch` in the `flyTo` line.
+ *
+ * @param {Object} building An entry of `places`.
+ * @param {boolean} fly True to move the map there, as the "Closest matches" list does.
+ */
 function pick(building, fly = false) {
   const place = wholeOf(building);
   popup?.remove();
@@ -262,6 +390,12 @@ function pick(building, fly = false) {
 
 // ---------- map ----------
 
+/**
+ * Finds the centre of a shape, used to place its popup.
+ *
+ * @param {Object} geometry A GeoJSON Point or Polygon.
+ * @returns {[number, number]} Longitude and latitude. For a polygon, the centre of its bounding box.
+ */
 function middle(geometry) {
   if (geometry.type === 'Point') return geometry.coordinates;
   const ring = geometry.coordinates[0];
@@ -269,6 +403,13 @@ function middle(geometry) {
   return [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
 }
 
+/**
+ * Downloads the street map style, without its own buildings since we draw ours.
+ *
+ * To use a different street map, change BASEMAP at the top of this file.
+ *
+ * @returns {Promise<Object>} A MapLibre style, or a plain background if the download fails.
+ */
 async function basemap() {
   try {
     const response = await fetch(BASEMAP);
@@ -282,6 +423,12 @@ async function basemap() {
   }
 }
 
+/**
+ * Adds our data to the map: the boundary, buildings, dots and amenities.
+ *
+ * A source is data and a layer is how to draw it. Layers added with `firstLabel` sit underneath the
+ * street names. Amenity layers start hidden, and `paint` shows them. Call once, after the map loads.
+ */
 function addLayers() {
   const firstLabel = map.getStyle().layers.find((l) => l.type === 'symbol')?.id;
   const canLabel = Boolean(map.getStyle().glyphs);
@@ -317,8 +464,19 @@ function addLayers() {
   }
 }
 
+/**
+ * Connects the mouse to the map: click to select, and hover for a label.
+ *
+ * Touch screens get clicks only. Call once, after `addLayers`.
+ */
 function listen() {
   const layers = ['markers', 'buildings'];
+  /**
+   * Finds the building or dot under the mouse.
+   *
+   * @param {Object} e A MapLibre mouse event.
+   * @returns {Object|undefined} The entry of `places`, or undefined over empty map.
+   */
   const under = (e) => byId.get(map.queryRenderedFeatures(e.point, { layers })[0]?.id);
   map.on('click', (e) => {
     const place = under(e);
@@ -335,6 +493,13 @@ function listen() {
   map.on('mouseout', () => tip.remove());
 }
 
+/**
+ * Runs the whole page: loads the data, builds the panel, then creates the map.
+ *
+ * To change the opening view, edit `pitch`, `bearing` and `zoom` in the `easeTo` line.
+ *
+ * @returns {Promise<void>} Fails if area.json cannot be loaded, which shows the message below.
+ */
 async function start() {
   const [data, style] = await Promise.all([
     fetch('data/area.json').then((r) => {
