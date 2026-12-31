@@ -48,6 +48,31 @@
     <div id="legend"></div>
   </section>
 
+  <section aria-labelledby="shortlist-title" id="shortlist-section">
+    <h2 id="shortlist-title">Homes you’re considering</h2>
+    <p id="shortlist-empty" class="note">Found a listing you like? Add it to see how it measures up.</p>
+    <ul id="shortlist"></ul>
+    <details id="add">
+      <summary>Add a home</summary>
+      <form id="add-form" novalidate>
+        <label for="add-address">Address</label>
+        <input id="add-address" list="address-list" autocomplete="off" placeholder="20408 51 Avenue NW">
+        <datalist id="address-list"></datalist>
+        <div id="add-unit-row" hidden>
+          <label for="add-unit">Unit number</label>
+          <input id="add-unit" autocomplete="off">
+        </div>
+        <label for="add-asking">Asking price <span>(optional)</span></label>
+        <input id="add-asking" inputmode="decimal" autocomplete="off" placeholder="$479,900">
+        <label for="add-link">Link to the listing <span>(optional)</span></label>
+        <input id="add-link" type="url" autocomplete="off">
+        <p id="add-error" role="alert"></p>
+        <button type="submit" id="add-submit">Add home</button>
+        <p class="note">Saved in this browser only. Nobody else can see your list.</p>
+      </form>
+    </details>
+  </section>
+
   <section aria-labelledby="best-title">
     <h2 id="best-title">Closest matches</h2>
     <p id="best-empty" class="note">Move a slider above to rank the homes in your budget.</p>
