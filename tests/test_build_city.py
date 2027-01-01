@@ -74,16 +74,20 @@ class WhatIsLeft(unittest.TestCase):
 
 
 class Checks(unittest.TestCase):
-    def area(self, outlined, dots, unreachable=0):
+    def area(self, outlined, dots, unreachable=0, lots=0):
         def home(i):
             return {"properties": {"kind": "home", "units": 1, "value": 1, **{k: 1 for k in b.AMENITIES},
                                    "transit": None if i < unreachable else 1}}
-        return {"id": 7, "name": "Test", "bounds": [0, 0, 1, 1],
+        return {"id": 7, "name": "Test", "bounds": [0, 0, 1, 1], "lots": lots,
                 "buildings": {"features": [home(i) for i in range(outlined)] + [{"properties": {"kind": "none"}}]},
                 "markers": {"features": [home(unreachable) for _ in range(dots)]}}
 
     def test_a_healthy_neighbourhood_has_no_warnings(self):
         self.assertEqual(c.check(self.area(98, 2, 1), 100), [])
+
+    def test_empty_lots_explain_a_lower_count(self):
+        self.assertEqual(c.check(self.area(90, 0, lots=10), 100), [])
+        self.assertEqual(c.check(self.area(0, 0, lots=9), 9), [])
 
     def test_each_problem_is_named(self):
         for area, expected, word in [(self.area(60, 40), 100, "dots"), (self.area(100, 0, 3), 100, "bus stop"),

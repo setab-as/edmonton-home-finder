@@ -29,6 +29,8 @@ PAGE = 50_000
 
 # What homes are measured to. The same keys as FACTORS in site/score.js.
 AMENITIES = ("transit", "bike", "park", "playground", "school")
+# The columns used from the details dataset.
+DETAILS = "account_number,lot_size,year_built,total_gross_area"
 # Datasets that neighbourhoods share: the City's dataset id, and the column holding each row's shape.
 SHARED = {
     "parks": ("gdd9-eqv9", "geometry_multipolygon"),
@@ -51,6 +53,14 @@ MIN_HOUSE_AREA = 55
 SNAP_METRES = 15
 # A building with at least this many homes is a condo that may share its homes with others.
 MIN_CONDO_HOMES = 3
+# When a condo's pin matches no building, look this far for an empty one that suits it...
+CONDO_REACH = 45
+# ...with at least this footprint and height, which rules out garages and clubhouses...
+MIN_CONDO_AREA, MIN_CONDO_HEIGHT = 100, 5
+# ...and about this much floor space for each home, in square metres, counting 3 m to a storey.
+HOME_SPACE = 90
+# The building outlines are from this year. Anything newer has none.
+OUTLINES = 2019
 # Look this far past the boundary, so homes at the edge still find their nearest stop.
 AMENITY_MARGIN = 2_500
 # Streets reach a little further still, for routes that leave the area and come back.
@@ -228,6 +238,29 @@ def match_building(x, y, shapes):
     return nearest(x, y, close, SNAP_METRES)[1]
 
 
+def place_condos(condos, buildings):
+    """Find a building for each condo that the City has pinned to the middle of its site.
+
+    The closest building is often a garage or a neighbour's, so this picks the one nearby whose size best
+    suits the number of homes. The largest condos choose first. To be looser or stricter, edit CONDO_REACH
+    and the lines below it at the top.
+
+    :param condos: {any key: (x, y, number of homes)}, in metres.
+    :param buildings: Shapes that nothing else is matched to, with "id", "area" and "height" in their info.
+    :return: {key: building id}. Condos with no suitable building are left out.
+    """
+    fits = [s for s in buildings
+            if s.info["area"] >= MIN_CONDO_AREA and s.info["height"] >= MIN_CONDO_HEIGHT]
+    placed = {}
+    for key, (x, y, homes) in sorted(condos.items(), key=lambda c: -c[1][2]):
+        near = [s for s in fits if s.info["id"] not in placed.values()
+                and s.box_distance(x, y) <= CONDO_REACH and s.distance(x, y) <= CONDO_REACH]
+        if near:
+            placed[key] = min(near, key=lambda s: abs(math.log(
+                s.info["area"] * round(s.info["height"] / 3) / homes / HOME_SPACE))).info["id"]
+    return placed
+
+
 def share_condos(buildings, homes, zones):
     """Work out which unassessed buildings belong to which condo.
 
@@ -294,6 +327,17 @@ def address_of(row):
     return f'{row.get("house_number", "")} {street}'.strip()
 
 
+def is_empty(details):
+    """Whether nothing is built on a property yet, going by the City's details about it.
+
+    The City taxes empty lots and unfinished houses as residential, just like homes.
+
+    :param details: its row from the details dataset, or {} if it has none.
+    :return: True if the row has neither a year built nor any floor space. False if there is no row.
+    """
+    return bool(details) and not number(details.get("year_built")) and not number(details.get("total_gross_area"))
+
+
 def kind_of(accounts):
     """Decide what sort of building this is. Any residential account makes it a home.
 
@@ -310,9 +354,10 @@ def summarise(accounts):
     """Collect what the map says about a building, from every account on it.
 
     To show something new in the popup, add it to `out` here, then use it in `details` in
-    site/app.js. Accounts under MIN_HOME_VALUE are left out of homes as parking stalls.
+    site/app.js. Accounts under MIN_HOME_VALUE are left out of homes as parking stalls, and so are
+    empty lots. With nothing but empty lots, the kind is "land".
 
-    :param accounts: list of dicts with value, tax_class, address, unit, lot and year.
+    :param accounts: list of dicts with value, tax_class, address, unit, lot, year and empty.
     :return: dict of facts, where "value" is the median, or None if only parking is left. With
         several homes, "homes" lists each one as [address, unit, value].
     """
@@ -322,6 +367,8 @@ def summarise(accounts):
                     if a["tax_class"] == "Residential" and a["value"] >= MIN_HOME_VALUE]
         if not accounts:
             return None
+        built = [a for a in accounts if not a["empty"]]
+        accounts, kind = (built, "home") if built else (accounts, "land")
     values = [a["value"] for a in accounts]
     years = [a["year"] for a in accounts if a["year"]]
     addresses = sorted({a["address"] for a in accounts if a["address"]})
@@ -329,12 +376,12 @@ def summarise(accounts):
            "addresses": len(addresses), "year": round(statistics.median(years)) if years else None}
     if kind == "home":
         out |= {"value": round(statistics.median(values)), "low": min(values), "high": max(values)}
-        if len(accounts) == 1:
-            out["lot"] = accounts[0]["lot"]
-        else:
+        if len(accounts) > 1:
             out["homes"] = sorted([a["address"], a["unit"], a["value"]] for a in accounts)
     else:
         out["total"] = sum(values)
+    if kind in ("home", "land") and len(accounts) == 1:
+        out["lot"] = accounts[0]["lot"]
     return out
 
 
@@ -416,7 +463,7 @@ def download(area_id, boundary, city=None):
         "assessments": ("q7d6-ambg", f"neighbourhood_id={area_id} OR (neighbourhood_id IS NULL "
                                      f"AND {box_query('point_location', near)})"),
         "details": ("dkk9-cj3x", f"neighbourhood_id={area_id}",
-                    "account_number,lot_size,year_built"),
+                    DETAILS),
         "roofs": ("jpxi-a9a5", box_query("the_geom", near)),
         "zones": ("fixa-tstc", box_query("geometry_multipolygon", near)),
     }
@@ -435,7 +482,7 @@ def download(area_id, boundary, city=None):
 
 
 def details_for(numbers):
-    """Download the lot size and year built of particular accounts.
+    """Download the lot size, year built and floor space of particular accounts.
 
     :param numbers: account numbers, as text.
     :return: list of rows. Accounts the City has no details for are left out.
@@ -443,7 +490,7 @@ def details_for(numbers):
     rows = []
     for i in range(0, len(numbers), 200):  # more at once would make the web address too long
         listed = ",".join(f"'{n}'" for n in numbers[i:i + 200])
-        rows += fetch("dkk9-cj3x", f"account_number in ({listed})", "account_number,lot_size,year_built")
+        rows += fetch("dkk9-cj3x", f"account_number in ({listed})", DETAILS)
     return rows
 
 
@@ -552,7 +599,9 @@ def build(area_id, city=None):
             "value": round(float(r["assessed_value"])), "tax_class": r.get("tax_class"),
             "address": address_of(r), "unit": r.get("suite", "").lower(),
             "lot": number(extra.get("lot_size")),
-            "year": int(number(extra.get("year_built")) or 0) or None})
+            "year": int(number(extra.get("year_built")) or 0) or None, "empty": is_empty(extra)})
+    lots = sum(a["empty"] and a["tax_class"] == "Residential" and a["value"] >= MIN_HOME_VALUE
+               for found in at_point.values() for a in found)
 
     on_building, loose = defaultdict(list), []
     for lonlat, accounts in at_point.items():
@@ -561,6 +610,16 @@ def build(area_id, city=None):
             on_building[match.info["id"]].append((lonlat, accounts))
         else:
             loose.append((lonlat, accounts))
+
+    condos = {}
+    for i, (lonlat, accounts) in enumerate(loose):
+        info = summarise(accounts)
+        if info and info["kind"] == "home" and info["units"] >= MIN_CONDO_HOMES and (info["year"] or 0) < OUTLINES:
+            condos[i] = (*plane.xy(lonlat), info["units"])
+    placed = place_condos(condos, [s for s in buildings if s.info["id"] not in on_building])
+    for i, building in placed.items():
+        on_building[building].append(loose[i])
+    loose = [group for i, group in enumerate(loose) if i not in placed]
 
     places = amenities(raw, plane, bounds(boundary, AMENITY_MARGIN))
 
@@ -629,7 +688,7 @@ def build(area_id, city=None):
         return {"type": "FeatureCollection", "features": items}
 
     return {
-        "name": name, "id": area_id, "built": date.today().isoformat(), "bounds": box,
+        "name": name, "id": area_id, "built": date.today().isoformat(), "bounds": box, "lots": lots,
         "boundary": {"type": "Feature", "properties": {}, "geometry": boundary},
         "buildings": collection(features), "markers": collection(markers),
         "places": collection([

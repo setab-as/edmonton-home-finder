@@ -11,9 +11,9 @@ def square(x, y, size, **info):
     return b.Shape([ring], True, info={"area": size * size, **info})
 
 
-def account(value, tax_class="Residential", address="1 Test St", year=2005, lot=400, unit=""):
+def account(value, tax_class="Residential", address="1 Test St", year=2005, lot=400, unit="", empty=False):
     return {"value": value, "tax_class": tax_class, "address": address, "year": year, "lot": lot,
-            "unit": unit}
+            "unit": unit, "empty": empty}
 
 
 class Geometry(unittest.TestCase):
@@ -72,6 +72,23 @@ class CondoComplexes(unittest.TestCase):
         self.assertEqual(got, {1: 0, 5: 4})
 
 
+class CondosBesideTheirBuildings(unittest.TestCase):
+    """The City often pins a condo to the middle of its site, too far from any building to match."""
+
+    def test_the_building_that_suits_the_number_of_homes_wins_over_a_closer_one(self):
+        house, block = square(15, 0, 12, id=1, height=6), square(30, 0, 40, id=2, height=15)
+        self.assertEqual(b.place_condos({"a": (0, 0, 90)}, [house, block]), {"a": 2})
+
+    def test_garages_and_far_buildings_are_never_chosen(self):
+        garage, far = square(16, 0, 20, id=1, height=3.9), square(60, 0, 40, id=2, height=15)
+        self.assertEqual(b.place_condos({"a": (0, 0, 20)}, [garage, far]), {})
+
+    def test_two_condos_never_share_a_building(self):
+        big, small = square(20, 0, 50, id=1, height=18), square(-45, 0, 25, id=2, height=8)
+        self.assertEqual(b.place_condos({"few": (0, 0, 20), "many": (5, 0, 170)}, [big, small]),
+                         {"many": 1, "few": 2})
+
+
 class Addresses(unittest.TestCase):
     def test_quadrant_stays_upper_case(self):
         row = {"house_number": "5122", "street_name": "213A STREET NW"}
@@ -90,6 +107,18 @@ class Summaries(unittest.TestCase):
 
     def test_a_point_with_only_parking_is_dropped(self):
         self.assertIsNone(b.summarise([account(5_000)]))
+
+    def test_an_empty_lot_is_land_not_a_home(self):
+        s = b.summarise([account(150_000, year=None, empty=True)])
+        self.assertEqual((s["kind"], s["total"], s["lot"]), ("land", 150_000, 400))
+        self.assertNotIn("value", s)
+
+    def test_an_empty_lot_does_not_count_among_the_homes_beside_it(self):
+        s = b.summarise([account(300_000), account(100_000, year=None, empty=True)])
+        self.assertEqual((s["kind"], s["units"], s["value"]), ("home", 1, 300_000))
+
+    def test_a_home_with_only_its_year_missing_is_still_a_home(self):
+        self.assertEqual(b.summarise([account(300_000, year=None)])["kind"], "home")
 
     def test_rental_buildings_report_a_total_not_a_home_value(self):
         s = b.summarise([account(20_000_000, "Other Residential")])
@@ -119,6 +148,17 @@ class Neighbourhoods(unittest.TestCase):
         self.assertTrue(b.belongs(self.row(-113.5, 53.5), 7, self.plane, self.outline))
         self.assertFalse(b.belongs(self.row(-113.4, 53.5), 7, self.plane, self.outline))
         self.assertFalse(b.belongs({}, 7, self.plane, self.outline))
+
+
+class EmptyLots(unittest.TestCase):
+    def test_no_year_and_no_floor_space_means_nothing_is_built(self):
+        self.assertTrue(b.is_empty({"lot_size": "367.9"}))
+        self.assertTrue(b.is_empty({"total_gross_area": "0"}))
+        self.assertFalse(b.is_empty({"year_built": "1978"}))
+        self.assertFalse(b.is_empty({"total_gross_area": "120.5"}))
+
+    def test_an_account_with_no_record_gets_the_benefit_of_the_doubt(self):
+        self.assertFalse(b.is_empty({}))
 
 
 class CityIndex(unittest.TestCase):

@@ -219,7 +219,7 @@ function drawLegend() {
     swatch.style.background = colour;
     return el('div', {}, swatch, scale.labels[i]);
   }));
-  const rows = [[look().out, 'Outside your budget, or no assessment here'], [look().other, 'Rental building or business']];
+  const rows = [[look().out, 'Outside your budget, or no assessment here'], [look().other, 'Rental building, business or empty lot']];
   const drawn = FACTORS.filter((f) => f.key !== 'park' && state.weights[f.key]).map((f) => f.label.toLowerCase());
   if (drawn.length) rows.push([look().place, `On the map: ${drawn.join(', ')}`]);
   const keys = rows.map(([colour, text]) => {
@@ -877,11 +877,11 @@ async function swapBasemap() {
  * Writes the price line used in the popup and the hover label.
  *
  * @param {Object} place A main building or marker, not a condo "part".
- * @returns {string} One price, a range for several homes, or a total for rentals and businesses.
+ * @returns {string} One price, a range for several homes, or a total for several accounts of another kind.
  */
 function headline(place) {
   if (place.kind === 'none') return 'No assessment on this building';
-  if (place.kind !== 'home') return `${money(place.total)} in total`;
+  if (place.kind !== 'home') return `${money(place.total)}${place.units > 1 ? ' in total' : ''}`;
   if (place.units === 1) return money(place.value);
   return place.low === place.high ? `${money(place.low)} each` : `${money(place.low)} to ${money(place.high)}`;
 }
@@ -908,6 +908,7 @@ function details(place) {
     + (place.buildings ? ` in ${place.buildings} buildings` : ''), `typically ${money(place.value)}`);
   if (place.kind === 'rental') facts.push('Rental building');
   if (place.kind === 'business') facts.push('Business property');
+  if (place.kind === 'land') facts.push('Empty lot or unfinished house');
   if (place.year) facts.push(`built ${place.year}`);
   if (place.lot) facts.push(`${Math.round(place.lot).toLocaleString('en-CA')} m² lot`);
   const line = facts.join(', ');

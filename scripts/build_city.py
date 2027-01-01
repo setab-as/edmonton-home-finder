@@ -160,7 +160,7 @@ class City:
 
 
 def home_counts(boundaries):
-    """Count the homes the City lists in each neighbourhood.
+    """Count the homes the City lists in each neighbourhood. It counts empty lots as homes.
 
     :param boundaries: what `City.boundaries` returned.
     :return: {neighbourhood id: number of homes}, including those with none.
@@ -197,7 +197,7 @@ def check(area, expected):
     """Look for signs that a neighbourhood did not build well.
 
     :param area: what `build_data.build` returned.
-    :param expected: how many homes the City lists there.
+    :param expected: how many homes the City lists there, which includes empty lots.
     :return: list of warnings, empty if all is well. The limits are at the top of this file.
     """
     def homes(source):
@@ -211,11 +211,11 @@ def check(area, expected):
     dots = sum(p["units"] for p in homes("markers"))
     total = dots + sum(p["units"] for p in homes("buildings"))
     if not total:
-        return ["It has no homes"]
+        return [] if area["lots"] else ["It has no homes"]
     stuck = sum(p["units"] for s in ("buildings", "markers") for p in homes(s) if p["transit"] is None)
     warnings = []
-    if abs(total - expected) > MAX_MISSING * expected:
-        warnings.append(f"It has {total} homes, but the City lists {expected}")
+    if abs(total + area["lots"] - expected) > MAX_MISSING * expected:
+        warnings.append(f"It has {total} homes and {area['lots']} empty lots, but the City lists {expected}")
     if dots > MAX_DOTS * total:
         warnings.append(f"{dots / total:.0%} of homes are dots, with no building outline")
     if stuck > MAX_UNREACHABLE * total:
